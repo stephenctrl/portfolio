@@ -1,0 +1,890 @@
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type {
+  CameraPreset,
+  PieceArchetype,
+  ProfileData,
+  ProjectRepo,
+  VectorCoord,
+} from '../types/portfolio';
+import { createMiniaturePiece, type BuiltMiniature } from '../lib/miniatures';
+import {
+  buildTabletopWorld,
+  type TabletopWorld,
+} from '../lib/tabletopProps';
+import { createDetailedContactShadowTexture } from '../lib/textures';
+import { dndAudio } from '../lib/dndAudio';
+
+export interface HeldPieceInfo {
+  repo: ProjectRepo;
+  archetype: PieceArchetype;
+  screenX: number;
+  screenY: number;
+}
+
+export interface HoverInfo {
+  kind: 'piece' | 'sheet';
+  label: string;
+  screenX: number;
+  screenY: number;
+}
+
+interface DnDBoardCanvasProps {
+  projects: ProjectRepo[];
+  profile: ProfileData;
+  cameraPreset: CameraPreset;
+  presetTrigger: number;
+  resetLayoutTrigger: number;
+  onSelectRepo: (repo: ProjectRepo, archetype: PieceArchetype) => void;
+  onOpenSheet: () => void;
+  onHoldUpdate: (info: HeldPieceInfo | null) => void;
+  onHoverUpdate: (info: HoverInfo | null) => void;
+  onContextLost: (lost: boolean) => void;
+}
+
+const STORAGE_KEY = 'dnd_portfolio_holomap_v3';
+
+function loadSavedVectorLayout(
+  projects: ProjectRepo[],
+  clampFn: (x: number, z: number) => VectorCoord
+): Record<string, VectorCoord> {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, VectorCoord>;
+    const valid: Record<string, VectorCoord> = {};
+    for (const p of projects) {
+      const c = parsed[p.name];
+      if (c && Number.isFinite(c.x) && Number.isFinite(c.z)) {
+        valid[p.name] = clampFn(c.x, c.z);
+      }
+    }
+    return valid;
+  } catch {
+    return {};
+  }
+}
+
+function saveVectorLayout(layout: Record<string, VectorCoord>): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layout));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const _vec3 = new THREE.Vector3();
+const _hitPoint = new THREE.Vector3();
+const _ndc = new THREE.Vector2();
+const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.8);
+const _camGoalPos = new THREE.Vector3();
+const _camGoalTarget = new THREE.Vector3();
+
+interface PieceRuntime {
+  repo: ProjectRepo;
+  built: BuiltMiniature;
+  shadow: THREE.Mesh;
+  coord: VectorCoord;
+  targetX: number;
+  targetZ: number;
+  targetY: number;
+  velX: number;
+  velZ: number;
+  tiltX: number;
+  tiltZ: number;
+  hoverOpacity: number;
+  bouncePhase: number;
+}
+
+export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
+  projects,
+  profile,
+  cameraPreset,
+  presetTrigger,
+  resetLayoutTrigger,
+  onSelectRepo,
+  onOpenSheet,
+  onHoldUpdate,
+  onHoverUpdate,
+  onContextLost,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const callbacksRef = useRef({
+    onSelectRepo,
+    onOpenSheet,
+    onHoldUpdate,
+    onHoverUpdate,
+    onContextLost,
+  });
+  callbacksRef.current = {
+    onSelectRepo,
+    onOpenSheet,
+    onHoldUpdate,
+    onHoverUpdate,
+    onContextLost,
+  };
+
+  const apiRef = useRef<{
+    moveCameraTo: (preset: CameraPreset) => void;
+    resetPieces: () => void;
+    rebuildForProjects: (next: ProjectRepo[]) => void;
+  } | null>(null);
+  const initialProjectsRef = useRef(projects);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = (() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(width, height);
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1b1410);
+    scene.fog = new THREE.FogExp2(0x1b1410, 0.011);
+
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 100);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Balanced warm-amber + cool-holographic studio lighting rig (all static)
+    scene.add(new THREE.HemisphereLight(0x9fb8cc, 0x4d301d, 0.92));
+
+    const keyLight = new THREE.DirectionalLight(0xffe1b5, 2.35);
+    keyLight.position.set(7, 15, 11);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 48;
+    const d = 17;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.025;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x5ac4dc, 0.78);
+    rimLight.position.set(-12, 9, -10);
+    scene.add(rimLight);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 4.2;
+    controls.maxDistance = 18.5;
+    controls.maxPolarAngle = Math.PI / 2.08;
+    controls.minPolarAngle = 0.22;
+
+    const shadowTex = createDetailedContactShadowTexture();
+    const piecesGroup = new THREE.Group();
+    scene.add(piecesGroup);
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.layers.set(1);
+
+    let world: TabletopWorld = buildTabletopWorld(profile, projects.length);
+    scene.add(world.root);
+
+    function getPresetCoords(preset: CameraPreset) {
+      const m = world.metrics;
+      if (preset === 'sheet') {
+        return {
+          pos: [m.sheetX + 1.8, 5.2, m.sheetZ + 5.9] as [number, number, number],
+          target: [m.sheetX + 0.1, 2.55, m.sheetZ + 0.1] as [number, number, number],
+        };
+      }
+      if (preset === 'overview') {
+        return {
+          pos: [m.centerX * 0.4, 10.6 + m.scale * 1.8, 7.6 + m.scale * 1.4] as [number, number, number],
+          target: [m.centerX * 0.35, 0.5, m.centerZ] as [number, number, number],
+        };
+      }
+      // Default hero board view framing 3D stat sheet, voxel relief map & tavern interior!
+      return {
+        pos: [m.centerX - 1.5, 6.8 + m.scale * 1.6, 12.2 + m.scale * 2.1] as [number, number, number],
+        target: [m.centerX * 0.25, 0.85, m.centerZ - 0.3] as [number, number, number],
+      };
+    }
+
+    const startCam = getPresetCoords('board');
+    camera.position.set(...startCam.pos);
+    controls.target.set(...startCam.target);
+    controls.update();
+
+    let pieces: PieceRuntime[] = [];
+    let interactiveHits: THREE.Object3D[] = [world.sheetHitBox];
+    let savedLayout: Record<string, VectorCoord> = loadSavedVectorLayout(
+      projects,
+      world.clampToLandscape
+    );
+
+    function disposeGroupContents(grp: THREE.Object3D) {
+      grp.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry.dispose();
+          if (mesh.userData.sharedMaterial) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (std.map && !mesh.userData.sharedMap) std.map.dispose();
+            if (std.emissiveMap) std.emissiveMap.dispose();
+            if (std.roughnessMap) std.roughnessMap.dispose();
+            m.dispose();
+          });
+        }
+      });
+    }
+
+    function clearPieces() {
+      for (const p of pieces) {
+        piecesGroup.remove(p.built.group);
+        piecesGroup.remove(p.shadow);
+        disposeGroupContents(p.built.group);
+        (p.shadow.material as THREE.Material).dispose();
+        p.shadow.geometry.dispose();
+      }
+      pieces = [];
+      interactiveHits = [world.sheetHitBox];
+    }
+
+    function nudgeAwayFromNeighbors(
+      desiredX: number,
+      desiredZ: number,
+      ignoreRepoName: string
+    ): VectorCoord {
+      let x = desiredX;
+      let z = desiredZ;
+      const minSpacing = 1.05;
+      for (let pass = 0; pass < 3; pass++) {
+        for (const other of pieces) {
+          if (other.repo.name === ignoreRepoName) continue;
+          const dx = x - other.coord.x;
+          const dz = z - other.coord.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < minSpacing) {
+            const ang = dist > 0.001 ? Math.atan2(dz, dx) : pass * 1.1;
+            const push = minSpacing - dist + 0.06;
+            x += Math.cos(ang) * push;
+            z += Math.sin(ang) * push;
+          }
+        }
+        const c = world.clampToLandscape(x, z);
+        x = c.x;
+        z = c.z;
+      }
+      return { x, z };
+    }
+
+    function buildPieces(list: ProjectRepo[]) {
+      clearPieces();
+      const defaults = world.getDefaultVectorSpots(list.length);
+
+      list.forEach((repo, idx) => {
+        const coord = savedLayout[repo.name] ?? defaults[idx];
+        const groundY = world.getTerrainHeightAt(coord.x, coord.z);
+        const built = createMiniaturePiece(repo, idx);
+        built.group.position.set(coord.x, groundY, coord.z);
+        piecesGroup.add(built.group);
+
+        const shadowMat = new THREE.MeshBasicMaterial({
+          map: shadowTex,
+          transparent: true,
+          opacity: 0.48,
+          depthWrite: false,
+        });
+        const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 1.42), shadowMat);
+        shadow.rotation.x = -Math.PI / 2;
+        shadow.position.set(coord.x, groundY + 0.02, coord.z);
+        piecesGroup.add(shadow);
+
+        interactiveHits.push(built.hitBox);
+
+        pieces.push({
+          repo,
+          built,
+          shadow,
+          coord: { x: coord.x, z: coord.z },
+          targetX: coord.x,
+          targetZ: coord.z,
+          targetY: groundY,
+          velX: 0,
+          velZ: 0,
+          tiltX: 0,
+          tiltZ: 0,
+          hoverOpacity: 0,
+          bouncePhase: 0,
+        });
+      });
+    }
+
+    buildPieces(projects);
+
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
+    let disposed = false;
+    let frameId = 0;
+    let renderBusy = false;
+    let renderDirty = false;
+    let lastTickTime = performance.now();
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    let pointerDown = false;
+    let downTime = 0;
+    let downX = 0;
+    let downY = 0;
+    let pressedPiece: PieceRuntime | null = null;
+    let pressedSheet = false;
+    let draggingPiece: PieceRuntime | null = null;
+    let dragOffsetX = 0;
+    let dragOffsetZ = 0;
+    let hoveredPiece: PieceRuntime | null = null;
+    let hoveringSheet = false;
+    let lastHoverCast = 0;
+    let cameraAnimating = false;
+    let sheetHighlightOpacity = 0;
+    let holdTimer: number | null = null;
+
+    function setReticleOpacity(val: number) {
+      world.vectorReticle.traverse((c) => {
+        const mesh = c as THREE.Mesh;
+        if (mesh.isMesh) {
+          (mesh.material as THREE.MeshBasicMaterial).opacity = val;
+        }
+      });
+      (world.dropBeam.material as THREE.MeshBasicMaterial).opacity = val * 0.42;
+    }
+
+    function updateNdc(clientX: number, clientY: number) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function projectPieceToScreen(piece: PieceRuntime): { x: number; y: number } {
+      _vec3.copy(piece.built.group.position);
+      _vec3.y += 1.5;
+      _vec3.project(camera);
+      const rect = renderer.domElement.getBoundingClientRect();
+      return {
+        x: rect.left + ((_vec3.x + 1) / 2) * rect.width,
+        y: rect.top + (-(_vec3.y - 1) / 2) * rect.height,
+      };
+    }
+
+    function stepScene(): boolean {
+      const now = performance.now();
+      const dt = Math.min((now - lastTickTime) / 1000, 0.05);
+      lastTickTime = now;
+
+      let needsAnotherFrame = false;
+
+      if (cameraAnimating) {
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, 5.4, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, 5.4, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, 5.4, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, 5.4, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, 5.4, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, 5.4, dt);
+        if (
+          camera.position.distanceToSquared(_camGoalPos) < 0.002 &&
+          controls.target.distanceToSquared(_camGoalTarget) < 0.002
+        ) {
+          cameraAnimating = false;
+        } else {
+          needsAnotherFrame = true;
+        }
+      }
+
+      const sheetGoal = hoveringSheet ? 0.58 : 0;
+      if (Math.abs(sheetHighlightOpacity - sheetGoal) > 0.005) {
+        sheetHighlightOpacity = THREE.MathUtils.damp(sheetHighlightOpacity, sheetGoal, 12, dt);
+        (world.sheetHighlight.material as THREE.MeshBasicMaterial).opacity = sheetHighlightOpacity;
+        needsAnotherFrame = true;
+      }
+
+      for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i];
+        const isHeld = draggingPiece === p;
+        const isHovered = hoveredPiece === p && !draggingPiece;
+
+        const prevX = p.built.group.position.x;
+        const prevY = p.built.group.position.y;
+        const prevZ = p.built.group.position.z;
+
+        const groundAtTarget = world.getTerrainHeightAt(p.targetX, p.targetZ);
+        if (isHeld) {
+          p.targetY = groundAtTarget + 1.65;
+        }
+
+        const nextX = THREE.MathUtils.damp(prevX, p.targetX, isHeld ? 16 : 10, dt);
+        const nextZ = THREE.MathUtils.damp(prevZ, p.targetZ, isHeld ? 16 : 10, dt);
+        let nextY = THREE.MathUtils.damp(prevY, p.targetY, isHeld ? 11 : 11, dt);
+
+        if (!isHeld && p.bouncePhase > 0.01 && Math.abs(nextY - p.targetY) < 0.16) {
+          p.bouncePhase = Math.max(0, p.bouncePhase - dt * 3.8);
+          nextY += Math.sin(p.bouncePhase * Math.PI) * 0.065 * p.bouncePhase;
+          needsAnotherFrame = true;
+        }
+
+        p.velX = (nextX - prevX) / Math.max(dt, 0.008);
+        p.velZ = (nextZ - prevZ) / Math.max(dt, 0.008);
+        const goalTiltZ = isHeld ? THREE.MathUtils.clamp(-p.velX * 0.04, -0.24, 0.24) : 0;
+        const goalTiltX = isHeld ? THREE.MathUtils.clamp(p.velZ * 0.04, -0.24, 0.24) : 0;
+        p.tiltX = THREE.MathUtils.damp(p.tiltX, goalTiltX, 9, dt);
+        p.tiltZ = THREE.MathUtils.damp(p.tiltZ, goalTiltZ, 9, dt);
+
+        p.built.group.position.set(nextX, nextY, nextZ);
+        p.built.group.rotation.set(p.tiltX, 0, p.tiltZ);
+
+        const shadowGroundY = world.getTerrainHeightAt(nextX, nextZ);
+        const lift = Math.max(0, nextY - shadowGroundY);
+        p.shadow.position.set(nextX, shadowGroundY + 0.025, nextZ);
+        const shadowScale = 1 + lift * 0.26;
+        p.shadow.scale.set(shadowScale, shadowScale, 1);
+        (p.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.14, 0.48 - lift * 0.2);
+
+        if (isHeld) {
+          world.vectorReticle.position.set(nextX, shadowGroundY + 0.032, nextZ);
+          world.dropBeam.position.set(nextX, shadowGroundY + lift / 2, nextZ);
+          world.dropBeam.scale.set(1, Math.max(0.1, lift / 1.5), 1);
+        }
+
+        const ringGoal = isHeld ? 0.92 : isHovered ? 0.62 : 0;
+        if (Math.abs(p.hoverOpacity - ringGoal) > 0.005) {
+          p.hoverOpacity = THREE.MathUtils.damp(p.hoverOpacity, ringGoal, 12, dt);
+          (p.built.baseRing.material as THREE.MeshBasicMaterial).opacity = p.hoverOpacity;
+          needsAnotherFrame = true;
+        }
+
+        if (
+          isHeld ||
+          Math.abs(nextX - p.targetX) > 0.002 ||
+          Math.abs(nextY - p.targetY) > 0.002 ||
+          Math.abs(nextZ - p.targetZ) > 0.002 ||
+          Math.abs(p.tiltX) > 0.002 ||
+          Math.abs(p.tiltZ) > 0.002
+        ) {
+          needsAnotherFrame = true;
+        }
+      }
+
+      if (draggingPiece) {
+        const sp = projectPieceToScreen(draggingPiece);
+        callbacksRef.current.onHoldUpdate({
+          repo: draggingPiece.repo,
+          archetype: draggingPiece.built.archetype,
+          screenX: sp.x,
+          screenY: sp.y,
+        });
+      }
+
+      return needsAnotherFrame;
+    }
+
+    function requestRender() {
+      if (disposed) return;
+      if (renderBusy) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
+      frameId = requestAnimationFrame(() => {
+        if (disposed) return;
+        renderDirty = false;
+        const moving = stepScene();
+        controls.update();
+        renderer.render(scene, camera);
+
+        const done = () => {
+          renderBusy = false;
+          if (disposed) return;
+          if (renderDirty || moving) {
+            requestRender();
+          }
+        };
+        if (isSoftwareGl) afterDraw(done);
+        else done();
+      });
+    }
+
+    function clearHoldTimer() {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    }
+
+    function startHoldLift(piece: PieceRuntime) {
+      if (draggingPiece) return;
+      draggingPiece = piece;
+      piece.targetY = world.getTerrainHeightAt(piece.coord.x, piece.coord.z) + 1.65;
+      piece.bouncePhase = 0;
+      controls.enabled = false;
+      renderer.domElement.style.cursor = 'grabbing';
+      dndAudio.playPickup();
+      callbacksRef.current.onHoverUpdate(null);
+
+      setReticleOpacity(0.85);
+      const sp = projectPieceToScreen(piece);
+      callbacksRef.current.onHoldUpdate({
+        repo: piece.repo,
+        archetype: piece.built.archetype,
+        screenX: sp.x,
+        screenY: sp.y,
+      });
+      requestRender();
+    }
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      updateNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(_ndc, camera);
+      const hits = raycaster.intersectObjects(interactiveHits, false);
+      if (hits.length === 0) return;
+
+      const hit = hits[0].object;
+      pointerDown = true;
+      downTime = performance.now();
+      downX = e.clientX;
+      downY = e.clientY;
+      cameraAnimating = false;
+
+      if (hit.userData.type === 'sheet') {
+        pressedSheet = true;
+        return;
+      }
+
+      if (hit.userData.type === 'piece') {
+        const found = pieces.find((p) => p.repo.name === hit.userData.repoName);
+        if (!found) return;
+        pressedPiece = found;
+        controls.enabled = false;
+
+        _dragPlane.constant = -world.getTerrainHeightAt(found.coord.x, found.coord.z);
+        if (raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+          dragOffsetX = found.built.group.position.x - _hitPoint.x;
+          dragOffsetZ = found.built.group.position.z - _hitPoint.z;
+        } else {
+          dragOffsetX = 0;
+          dragOffsetZ = 0;
+        }
+
+        clearHoldTimer();
+        holdTimer = window.setTimeout(() => {
+          if (pointerDown && pressedPiece === found) {
+            startHoldLift(found);
+          }
+        }, 140);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      updateNdc(e.clientX, e.clientY);
+
+      if (pointerDown && pressedPiece) {
+        const travel = Math.hypot(e.clientX - downX, e.clientY - downY);
+        if (!draggingPiece && travel > 6) {
+          clearHoldTimer();
+          startHoldLift(pressedPiece);
+        }
+
+        if (draggingPiece) {
+          raycaster.setFromCamera(_ndc, camera);
+          if (raycaster.ray.intersectPlane(_dragPlane, _hitPoint)) {
+            const clamped = world.clampToLandscape(
+              _hitPoint.x + dragOffsetX,
+              _hitPoint.z + dragOffsetZ
+            );
+            draggingPiece.targetX = clamped.x;
+            draggingPiece.targetZ = clamped.z;
+            setReticleOpacity(0.88);
+            requestRender();
+          }
+        }
+        return;
+      }
+
+      const now = performance.now();
+      if (now - lastHoverCast < 40) return;
+      lastHoverCast = now;
+
+      raycaster.setFromCamera(_ndc, camera);
+      const hits = raycaster.intersectObjects(interactiveHits, false);
+
+      if (hits.length === 0) {
+        const changed = hoveredPiece !== null || hoveringSheet;
+        hoveredPiece = null;
+        hoveringSheet = false;
+        renderer.domElement.style.cursor = 'grab';
+        callbacksRef.current.onHoverUpdate(null);
+        if (changed) requestRender();
+        return;
+      }
+
+      const hit = hits[0].object;
+      if (hit.userData.type === 'sheet') {
+        const changed = !hoveringSheet || hoveredPiece !== null;
+        hoveredPiece = null;
+        hoveringSheet = true;
+        renderer.domElement.style.cursor = 'pointer';
+        callbacksRef.current.onHoverUpdate({
+          kind: 'sheet',
+          label: 'Character Sheet · Click to open bio & focus',
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        if (changed) requestRender();
+      } else if (hit.userData.type === 'piece') {
+        hoveringSheet = false;
+        const found = pieces.find((p) => p.repo.name === hit.userData.repoName) ?? null;
+        const changed = found !== hoveredPiece;
+        hoveredPiece = found;
+        renderer.domElement.style.cursor = 'grab';
+        if (found) {
+          callbacksRef.current.onHoverUpdate({
+            kind: 'piece',
+            label: `${found.repo.name} · Hold to lift & move · Click for details`,
+            screenX: e.clientX,
+            screenY: e.clientY,
+          });
+        }
+        if (changed) requestRender();
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      clearHoldTimer();
+      const wasDown = pointerDown;
+      const elapsed = performance.now() - downTime;
+      const travel = Math.hypot(e.clientX - downX, e.clientY - downY);
+      const wasClick = wasDown && elapsed < 240 && travel < 6;
+
+      pointerDown = false;
+      controls.enabled = true;
+
+      if (pressedSheet) {
+        pressedSheet = false;
+        if (wasClick) {
+          dndAudio.playParchment();
+          callbacksRef.current.onOpenSheet();
+        }
+        return;
+      }
+
+      if (draggingPiece) {
+        const piece = draggingPiece;
+        draggingPiece = null;
+        setReticleOpacity(0);
+        callbacksRef.current.onHoldUpdate(null);
+
+        if (wasClick) {
+          piece.targetX = piece.coord.x;
+          piece.targetZ = piece.coord.z;
+          piece.targetY = world.getTerrainHeightAt(piece.coord.x, piece.coord.z);
+          dndAudio.playInspect();
+          callbacksRef.current.onSelectRepo(piece.repo, piece.built.archetype);
+        } else {
+          const placed = nudgeAwayFromNeighbors(piece.targetX, piece.targetZ, piece.repo.name);
+          piece.coord = placed;
+          piece.targetX = placed.x;
+          piece.targetZ = placed.z;
+          piece.targetY = world.getTerrainHeightAt(placed.x, placed.z);
+          piece.bouncePhase = 1;
+          savedLayout[piece.repo.name] = placed;
+          saveVectorLayout(savedLayout);
+          dndAudio.playDrop();
+        }
+        renderer.domElement.style.cursor = 'grab';
+        requestRender();
+      } else if (pressedPiece && wasClick) {
+        const piece = pressedPiece;
+        dndAudio.playInspect();
+        callbacksRef.current.onSelectRepo(piece.repo, piece.built.archetype);
+      }
+
+      pressedPiece = null;
+    };
+
+    const onControlChange = () => requestRender();
+    const onControlStart = () => {
+      cameraAnimating = false;
+    };
+    controls.addEventListener('change', onControlChange);
+    controls.addEventListener('start', onControlStart);
+
+    const onContextLostEvent = (e: Event) => {
+      e.preventDefault();
+      callbacksRef.current.onContextLost(true);
+    };
+    const onContextRestoredEvent = () => {
+      callbacksRef.current.onContextLost(false);
+      requestRender();
+    };
+
+    renderer.domElement.style.cursor = 'grab';
+    renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLostEvent);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestoredEvent);
+
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      requestRender();
+    };
+    window.addEventListener('resize', onResize);
+
+    apiRef.current = {
+      moveCameraTo: (preset: CameraPreset) => {
+        const cfg = getPresetCoords(preset);
+        _camGoalPos.set(...cfg.pos);
+        _camGoalTarget.set(...cfg.target);
+        cameraAnimating = true;
+        requestRender();
+      },
+      resetPieces: () => {
+        savedLayout = {};
+        try {
+          window.localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        const defaults = world.getDefaultVectorSpots(pieces.length);
+        pieces.forEach((p, idx) => {
+          const c = defaults[idx];
+          p.coord = { x: c.x, z: c.z };
+          p.targetX = c.x;
+          p.targetZ = c.z;
+          p.targetY = world.getTerrainHeightAt(c.x, c.z);
+          p.bouncePhase = 0.65;
+        });
+        dndAudio.playDrop();
+        requestRender();
+      },
+      rebuildForProjects: (next: ProjectRepo[]) => {
+        // Dynamically grow/shrink terrain map whenever repository count changes!
+        if (next.length !== pieces.length) {
+          scene.remove(world.root);
+          disposeGroupContents(world.root);
+          world = buildTabletopWorld(profile, next.length);
+          scene.add(world.root);
+        }
+        savedLayout = loadSavedVectorLayout(next, world.clampToLandscape);
+        buildPieces(next);
+        requestRender();
+      },
+    };
+
+    requestRender();
+
+    return () => {
+      disposed = true;
+      clearHoldTimer();
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      controls.removeEventListener('change', onControlChange);
+      controls.removeEventListener('start', onControlStart);
+      controls.dispose();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLostEvent);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestoredEvent);
+      window.removeEventListener('resize', onResize);
+
+      clearPieces();
+      disposeGroupContents(world.root);
+      shadowTex.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      apiRef.current = null;
+    };
+    // Initialize WebGL canvas once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (presetTrigger === 0) return;
+    apiRef.current?.moveCameraTo(cameraPreset);
+  }, [cameraPreset, presetTrigger]);
+
+  useEffect(() => {
+    if (resetLayoutTrigger === 0) return;
+    apiRef.current?.resetPieces();
+  }, [resetLayoutTrigger]);
+
+  useEffect(() => {
+    if (projects === initialProjectsRef.current) return;
+    apiRef.current?.rebuildForProjects(projects);
+  }, [projects]);
+
+  return (
+    <div
+      ref={mountRef}
+      className="fixed inset-0 w-full h-full overflow-hidden select-none"
+      aria-label="Interactive 3D holographic Dungeons and Dragons portfolio relief map"
+    />
+  );
+};

@@ -1,18 +1,189 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;600;700&family=Silkscreen:wght@400;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import 'tailwindcss';
 
 :root {
-  --background: #0a0a0a;
-  --foreground: #f0f0f0;
+  --background: #16110e;
+  --foreground: #f2e4c7;
 }
 
-html, body {
+html,
+body {
   height: 100%;
+  margin: 0;
+  overflow: hidden;
   background: var(--background);
   color: var(--foreground);
-  font-family: 'DM Sans', sans-serif;
+  font-family: 'JetBrains Mono', monospace;
 }
 
-* { scrollbar-width: none; }
-*::-webkit-scrollbar { display: none; }
-::selection { background: #ffffff; color: #0a0a0a; }
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #f0c96a;
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #8f4c1e #dfaf63;
+}
+
+::selection {
+  background: #7c1f1a;
+  color: #f8da9c;
+}
+
+/* Crisp pixel typography hierarchy */
+.dnd-pixel-text {
+  font-family: 'Pixelify Sans', monospace;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+.dnd-pixel-label {
+  font-family: 'Silkscreen', monospace;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+  letter-spacing: 0.04em;
+}
+
+.dnd-pixel-body {
+  font-family: 'Pixelify Sans', 'JetBrains Mono', monospace;
+  font-weight: 400;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Pixel diamond-crest divider matching warm umber parchment */
+.dnd-pixel-divider {
+  height: 8px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8' shape-rendering='crispEdges'%3E%3Crect x='0' y='3' width='16' height='2' fill='%23633312'/%3E%3Crect x='6' y='1' width='4' height='6' fill='%238f4c1e'/%3E%3Crect x='7' y='2' width='2' height='4' fill='%23dc994b'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-position: center;
+  background-size: 16px 8px;
+  image-rendering: pixelated;
+}
+
+.dnd-pixel-rule {
+  height: 4px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='4' shape-rendering='crispEdges'%3E%3Crect x='0' y='1' width='4' height='2' fill='%238f4c1e'/%3E%3Crect x='4' y='1' width='4' height='2' fill='%23c97e38'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-size: 8px 4px;
+  image-rendering: pixelated;
+}
+
+.dnd-heading-underline {
+  border-bottom: 3px solid #8f4c1e;
+  box-shadow: 0 2px 0 rgba(248, 218, 156, 0.72);
+}
+
+/* True scalloped pixel-art crimson wax seal button */
+.dnd-wax-seal {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: transparent;
+  background-size: 34px 34px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' shape-rendering='crispEdges'%3E%3Crect x='3' y='0' width='7' height='13' fill='%234a130b'/%3E%3Crect x='0' y='3' width='13' height='7' fill='%234a130b'/%3E%3Crect x='1' y='1' width='11' height='11' fill='%234a130b'/%3E%3Crect x='3' y='1' width='7' height='11' fill='%2399261e'/%3E%3Crect x='1' y='3' width='11' height='7' fill='%2399261e'/%3E%3Crect x='2' y='2' width='9' height='9' fill='%23b53328'/%3E%3Crect x='3' y='2' width='5' height='2' fill='%23d9594a'/%3E%3Crect x='2' y='3' width='2' height='4' fill='%23d9594a'/%3E%3Crect x='3' y='9' width='7' height='2' fill='%236b150e'/%3E%3Crect x='9' y='4' width='2' height='6' fill='%236b150e'/%3E%3C/svg%3E");
+  color: #f8da9c;
+  transition: transform 60ms steps(2);
+}
+
+.dnd-wax-seal:hover {
+  transform: scale(1.06);
+}
+
+.dnd-wax-seal:active {
+  transform: translate(2px, 2px);
+}
+
+/* Primary stamped crimson-seal pixel action button */
+.dnd-ink-btn {
+  background: #8c231b;
+  color: #f9e6ba;
+  border: 3px solid #4a140c;
+  box-shadow:
+    inset 3px 3px 0 #c94638,
+    inset -3px -3px 0 #59120c,
+    3px 3px 0 #633312;
+  transition: transform 60ms steps(2);
+}
+
+.dnd-ink-btn:hover {
+  background: #a32b21;
+}
+
+.dnd-ink-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow:
+    inset 2px 2px 0 #c94638,
+    1px 1px 0 #633312;
+}
+
+/* Secondary carved-parchment pixel button */
+.dnd-parch-btn {
+  background: #e3b063;
+  color: #361b0a;
+  border: 3px solid #633312;
+  box-shadow:
+    inset 3px 3px 0 #f8da9c,
+    inset -3px -3px 0 #b86d31,
+    3px 3px 0 #633312;
+  transition: transform 60ms steps(2);
+}
+
+.dnd-parch-btn:hover {
+  background: #ecbe75;
+}
+
+.dnd-parch-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow:
+    inset 2px 2px 0 #f8da9c,
+    1px 1px 0 #633312;
+}
+
+/* Active stamped tab inside horizontal scroll footer */
+.dnd-tab-active {
+  background: #8c231b;
+  color: #fae8be;
+  border: 3px solid #4a140c;
+  box-shadow:
+    inset 2px 2px 0 #c94638,
+    inset -2px -2px 0 #59120c,
+    2px 2px 0 #633312;
+}
+
+.dnd-tab-idle {
+  background: transparent;
+  color: #3e1f0b;
+  border: 3px solid transparent;
+}
+
+.dnd-tab-idle:hover {
+  background: rgba(176, 100, 40, 0.22);
+  border-color: #8f4c1e;
+  color: #241004;
+}
+
+/* Stitched crimson bookmark ribbon toggle pinned above footer scroll */
+.dnd-ribbon-tab {
+  background: #8c231b;
+  color: #f9e6ba;
+  border: 3px solid #4a140c;
+  border-bottom: none;
+  box-shadow:
+    inset 2px 2px 0 #c94638,
+    inset -2px 0 0 #59120c,
+    3px 0 0 rgba(14, 8, 4, 0.65);
+}
+
+.dnd-ribbon-tab:hover {
+  background: #a32b21;
+}

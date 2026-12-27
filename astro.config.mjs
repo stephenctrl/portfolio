@@ -3,10 +3,15 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@astrojs/react';
 // https://astro.build/config
 export default defineConfig({
-  site : 'https://stephenctrl.github.io/',
-  base : '/portfolio/',
+  server: {
+    host: '0.0.0.0',
+    port: 3000
+  },
   vite: {
-    plugins: [tailwindcss()]
+    plugins: [tailwindcss()],
+    server: {
+      allowedHosts: true
+    }
   },
 
   integrations: [react()]
