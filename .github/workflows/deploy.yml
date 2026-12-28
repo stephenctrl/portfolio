@@ -1,38 +1,19 @@
-name: Deploy Portfolio
+name: CI Build Check
 
 on:
-  # 1. STRICT TRIGGER: Only run when code is pushed to main
   push:
     branches: ["main"]
-  # Allow manual runs from the GitHub UI
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
 
-# 2. PERMISSIONS: Required for native GitHub Pages deployment
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-# 3. CONCURRENCY: Kills the loop by canceling older overlapping runs
-concurrency:
-  group: "pages"
-  cancel-in-progress: true
-
 jobs:
-  build-and-deploy:
+  verify:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Fix Git directory permissions
-        run: git config --global --add safe.directory '*'
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -42,22 +23,8 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      # Generates projects.json strictly in the CI environment (does NOT commit it)
-      - name: Fetch GitHub Data
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-        run: npx tsx scripts/fetch-repos.ts
+      - name: Typecheck
+        run: npm run typecheck
 
-      - name: Build Astro site
-        run: |
-          chmod +x ./node_modules/.bin/astro
-          npm run build
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: './dist'
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Build production bundle
+        run: npm run build

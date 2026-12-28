@@ -14,6 +14,7 @@ import {
 import { PROFILE } from '../data/profile';
 import { ARCHETYPE_META } from '../lib/miniatures';
 import { dndAudio } from '../lib/dndAudio';
+import { filterDescribedProjects, normalizeGithubRepos } from '../lib/repos';
 import type { CameraPreset, PieceArchetype, ProjectRepo } from '../types/portfolio';
 import {
   DnDBoardCanvas,
@@ -43,13 +44,9 @@ function formatSize(kb?: number): string {
   return `${kb} KB`;
 }
 
-function hasDescription(repo: Pick<ProjectRepo, 'description'>): boolean {
-  return typeof repo.description === 'string' && repo.description.trim().length > 0;
-}
-
 export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) => {
   const [projects, setProjects] = useState<ProjectRepo[]>(() =>
-    initialProjects.filter(hasDescription)
+    filterDescribedProjects(initialProjects)
   );
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('board');
   const [presetTrigger, setPresetTrigger] = useState(0);
@@ -75,34 +72,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!Array.isArray(data)) return;
-        const fresh: ProjectRepo[] = data
-          .filter(
-            (r) =>
-              r &&
-              !r.fork &&
-              typeof r.description === 'string' &&
-              r.description.trim().length > 0
-          )
-          .slice(0, 12)
-          .map((r) => ({
-            name: String(r.name),
-            description: r.description.trim(),
-            url: String(r.html_url),
-            homepage: r.homepage || null,
-            created_at: String(r.created_at),
-            updated_at: String(r.pushed_at || r.updated_at),
-            language: r.language || null,
-            topics: Array.isArray(r.topics) ? r.topics : [],
-            stars: Number(r.stargazers_count) || 0,
-            forks: Number(r.forks_count) || 0,
-            watchers: Number(r.watchers_count) || 0,
-            open_issues: Number(r.open_issues_count) || 0,
-            default_branch: r.default_branch || 'main',
-            license: r.license?.spdx_id || null,
-            size_kb: Number(r.size) || 0,
-            archived: Boolean(r.archived),
-          }));
+        const fresh = normalizeGithubRepos(data, 12);
         if (fresh.length > 0) {
           setProjects(fresh);
         }
@@ -296,7 +266,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       )}
 
       {/* Collapsible Bottom Horizontal Scroll Banner Dock */}
-      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[94vw]">
+      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center w-max max-w-[94vw]">
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
@@ -313,7 +283,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
           <PixelScroll
             variant="horizontal"
             style={{ padding: '22px 34px' }}
-            innerClassName="flex flex-wrap items-center justify-center gap-1.5"
+            innerClassName="flex flex-wrap lg:flex-nowrap items-center justify-center gap-1.5"
           >
             <div className="flex items-center gap-1 pr-2 border-r-2 border-dashed border-[#8f4c1e]">
               {(

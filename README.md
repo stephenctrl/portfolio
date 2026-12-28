@@ -1,24 +1,40 @@
-# Stephen Pangan | Developer Portfolio 🏝️
+# Stephen Pangan | Tabletop Portfolio
 
-A modern, static-first personal portfolio featuring a responsive "Bento box" island layout. Built to showcase my projects across software development, systems programming, and DevOps, this site automatically synchronizes with my latest public GitHub repositories using a secure CI/CD pipeline.
+An interactive **3D voxel Dungeons & Dragons tabletop portfolio** built with **React**, **TypeScript**, **Three.js**, **Vite**, and **Tailwind CSS v4**.
 
-## 🏗️ Architecture & Tech Stack
+Your GitHub repositories appear as static pixel-art miniature figures on a sculpted relief map inside a voxel tavern diorama. Hold and drag miniatures across the board to preview projects, click any miniature to unroll the full repository scroll, or click the 3D stat sheet to inspect Stephen's character record.
 
-This project uses an **Islands Architecture** to deliver a blazing-fast static site while maintaining rich interactivity.
+## Tech Stack
 
-*   **Framework:** [Astro](https://astro.build/) - For zero-JS static HTML generation and component island routing.
-*   **Styling:** [Tailwind CSS](https://tailwindcss.com/) - For the responsive CSS Grid (Bento box) layout and design tokens.
-*   **Interactive Background:** [React](https://react.dev/) & [React Bits](https://reactbits.dev/) - Powers the lightweight `DotField` canvas animation (`client:load`).
-*   **Data Fetching:** Node.js / TypeScript - A pre-build script that queries the GitHub GraphQL API.
-*   **CI/CD & Deployment:** GitHub Actions - Automates fetching, building, and deploying to GitHub Pages daily.
+- **Frontend:** React 19, TypeScript, Vite
+- **3D Scene:** Three.js (AO-baked voxel geometry & crisp `NearestFilter` pixel textures)
+- **Styling:** Tailwind CSS v4 + procedural 9-slice pixel-art parchment scrolls
+- **Data Sync:** Live public GitHub API refresh with a bundled `src/data/projects.json` fallback (filtered to repositories with descriptions)
 
-## ⚙️ How the Dynamic Sync Works
+## Local Development
 
-To bypass frontend API rate limits and keep tokens secure, this portfolio uses a static generation approach:
-1. Every day at midnight (UTC), or upon a manual push, a GitHub Actions workflow triggers.
-2. A TypeScript script (`scripts/fetch-repos.ts`) runs, using a secure Fine-Grained Personal Access Token to query the GitHub GraphQL API.
-3. The script extracts metadata (names, descriptions, languages) from my latest public repositories and saves it locally.
-4. Astro builds the site, injecting this fresh JSON data into the Bento box components.
-5. The compiled, static HTML/CSS is deployed to GitHub Pages.
+```bash
+npm install
+npm run dev
+```
 
-[https://stephenctrl.github.io/portfolio/]
+The app runs on `http://localhost:3000`.
+
+### Useful Scripts
+
+- `npm run dev` — Start the Vite dev server on port 3000
+- `npm run build` — Build production static bundle to `dist/`
+- `npm run preview` — Preview the production build locally
+- `npm run typecheck` — Run strict TypeScript checking (`tsc --noEmit`)
+- `npm run sync-repos` — Refresh `src/data/projects.json` via `GH_PAT` and the GitHub GraphQL API
+
+## Deploying to Vercel
+
+1. Push this repository to GitHub.
+2. Import the repository in [Vercel](https://vercel.com/new).
+3. Vercel automatically detects **Vite** via `vercel.json`:
+   - **Install Command:** `npm install`
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+4. No environment variables are required for deployment (public GitHub repositories are refreshed automatically in the browser with `src/data/projects.json` as fallback).
+5. Optional: store `GH_PAT` in your local `.env` or GitHub Actions secrets if you run `npm run sync-repos` to refresh the bundled snapshot.

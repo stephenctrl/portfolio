@@ -1,21 +1,26 @@
 {
+  "name": "stephen-pangan-portfolio",
+  "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "astro dev --host 0.0.0.0 --port 3000",
-    "start": "astro preview --host 0.0.0.0 --port 3000",
-    "build": "astro build",
-    "preview": "astro preview --host 0.0.0.0 --port 3000",
-    "astro": "astro"
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "start": "vite preview --host 0.0.0.0 --port 3000",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "typecheck": "tsc --noEmit",
+    "sync-repos": "tsx scripts/fetch-repos.ts"
   },
   "devDependencies": {
-    "@types/node": "^26.5.0"
+    "@types/node": "^26.5.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   },
   "dependencies": {
-    "@astrojs/react": "^6.0.5",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@types/three": "^0.188.0",
-    "astro": "^7.3.2",
     "lucide-react": "^1.96.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
