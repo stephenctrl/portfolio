@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   Dices,
+  MessageSquareText,
   Package,
   RotateCcw,
   ScrollText,
@@ -33,6 +34,7 @@ import {
 } from './DnDBoardCanvas';
 import { PixelScroll } from './PixelScroll';
 import { RepoPreviewModal } from './RepoPreviewModal';
+import { SecretaryModal } from './SecretaryModal';
 
 interface PortfolioAppProps {
   initialProjects: ProjectRepo[];
@@ -91,13 +93,17 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
 
   const [diceOpen, setDiceOpen] = useState(false);
   const [diceOrigin, setDiceOrigin] = useState<ScreenOrigin>(() => defaultOrigin());
+  const [secretaryOpen, setSecretaryOpen] = useState(false);
+  const [secretaryOrigin, setSecretaryOrigin] = useState<ScreenOrigin>(() => defaultOrigin());
   const [selectedDie, setSelectedDie] = useState<DieType>('d20');
   const [currentRoll, setCurrentRoll] = useState<DiceRollResult>(() =>
     createRollResult(0, 'd20', 20)
   );
   const [rollHistory, setRollHistory] = useState<DiceRollResult[]>([]);
 
-  const anyModalOpen = Boolean(selectedRepo || sheetOpen || chestModalOpen || diceOpen);
+  const anyModalOpen = Boolean(
+    selectedRepo || sheetOpen || chestModalOpen || diceOpen || secretaryOpen
+  );
 
   const clearPendingOpen = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -138,6 +144,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       setChestModalOpen(false);
       setChestOpen(false);
       setDiceOpen(false);
+      setSecretaryOpen(false);
       if (returnToBoard) {
         setCameraPreset('board');
         boardRef.current?.moveCameraTo('board');
@@ -156,7 +163,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       } else if (
         (e.key === 'h' || e.key === 'H') &&
         !anyModalOpen &&
-        document.activeElement?.tagName !== 'INPUT'
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
       ) {
         setDockCollapsed((prev) => !prev);
       }
@@ -302,6 +310,23 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       }
     },
     [clearPendingOpen, performDiceRoll, selectedDie]
+  );
+
+  const handleOpenSecretary = useCallback(
+    (origin?: ScreenOrigin) => {
+      clearPendingOpen();
+      setSelectedRepo(null);
+      setSheetOpen(false);
+      setChestModalOpen(false);
+      setChestOpen(false);
+      setDiceOpen(false);
+      setHoverInfo(null);
+      setHeldPiece(null);
+      setSecretaryOrigin(origin ?? defaultOrigin());
+      dndAudio.playParchment();
+      setSecretaryOpen(true);
+    },
+    [clearPendingOpen]
   );
 
   const selectedRepoIndex = selectedRepo
@@ -494,7 +519,11 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
                   type="button"
                   onClick={() => handleSelectPreset(view.id)}
                   className={`dnd-pixel-text px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                    cameraPreset === view.id && !chestModalOpen && !diceOpen && !sheetOpen
+                    cameraPreset === view.id &&
+                    !chestModalOpen &&
+                    !diceOpen &&
+                    !sheetOpen &&
+                    !secretaryOpen
                       ? 'dnd-tab-active'
                       : 'dnd-tab-idle'
                   }`}
@@ -535,6 +564,22 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
             >
               <Dices className={`w-3.5 h-3.5 ${diceOpen ? 'text-[#f8da9c]' : 'text-[#7c1f1a]'}`} />
               <span>Dice</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                handleOpenSecretary({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+              }}
+              className={`dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                secretaryOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
+              }`}
+            >
+              <MessageSquareText
+                className={`w-3.5 h-3.5 ${secretaryOpen ? 'text-[#f8da9c]' : 'text-[#7c1f1a]'}`}
+              />
+              <span>Ask</span>
             </button>
 
             <button
@@ -599,6 +644,14 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
           origin={diceOrigin}
           onSelectDie={setSelectedDie}
           onRoll={performDiceRoll}
+          onClose={() => closeAllModals(true)}
+        />
+      )}
+
+      {/* Personal Secretary Chatbot Scroll Modal */}
+      {secretaryOpen && (
+        <SecretaryModal
+          origin={secretaryOrigin}
           onClose={() => closeAllModals(true)}
         />
       )}
