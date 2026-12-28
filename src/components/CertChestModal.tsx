@@ -47,6 +47,11 @@ export const CertChestModal: React.FC<CertChestModalProps> = ({
   }, [visible, selectedId, certifications]);
 
   const verifiedCount = certifications.filter((c) => c.status === 'verified').length;
+  const plannedCount = certifications.filter((c) => c.status === 'planned').length;
+  const chestStatusLine =
+    verifiedCount > 0
+      ? `TREASURE CHEST · ${verifiedCount} VERIFIED · ${certifications.length} SLOTS`
+      : `TREASURE CHEST · ${plannedCount} PLANNED ${plannedCount === 1 ? 'SLOT' : 'SLOTS'}`;
 
   return (
     <div
@@ -71,9 +76,7 @@ export const CertChestModal: React.FC<CertChestModalProps> = ({
             <div>
               <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-1.5 inline-flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#7c1f1a]" />
-                <span>
-                  TREASURE CHEST · {verifiedCount} VERIFIED · {certifications.length} SLOTS
-                </span>
+                <span>{chestStatusLine}</span>
               </p>
               <h2
                 id="chest-modal-title"
@@ -118,7 +121,7 @@ export const CertChestModal: React.FC<CertChestModalProps> = ({
           </div>
 
           {/* Main Split: 3D Badge Grid + Selected Badge Spotlight */}
-          <div className="grid md:grid-cols-[1.15fr_1fr] gap-4 items-start">
+          <div className="grid md:grid-cols-[1.15fr_1fr] gap-4 items-center">
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-3">
               {visible.map((badge, idx) => (
                 <div
@@ -194,7 +197,7 @@ export const CertChestModal: React.FC<CertChestModalProps> = ({
           </div>
 
           <p className="mt-4 pt-3 border-t-2 border-dashed border-[#8f4c1e] dnd-pixel-body text-[11px] text-[#5e2d0e]">
-            Each glowing crest matches the miniature 3D badges rising inside the oak chest on the left edge of the tabletop. Future certifications slot right into the chest as you earn them.
+            These placeholder crests reserve space for planned AI / ML and Cloud certifications. Actual badge artwork and verification links will replace them once earned.
           </p>
         </PixelScroll>
       </div>

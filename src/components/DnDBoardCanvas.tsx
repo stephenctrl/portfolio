@@ -579,12 +579,12 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       let needsAnotherFrame = false;
 
       if (cameraAnimating) {
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, 5.8, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, 5.8, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, 5.8, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, 5.8, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, 5.8, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, 5.8, dt);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, 3.8, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, 3.8, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, 3.8, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, 3.8, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, 3.8, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, 3.8, dt);
         if (
           camera.position.distanceToSquared(_camGoalPos) < 0.002 &&
           controls.target.distanceToSquared(_camGoalTarget) < 0.002
@@ -597,21 +597,21 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
       const sheetGoal = hoveringSheet ? 0.58 : 0;
       if (Math.abs(sheetHighlightOpacity - sheetGoal) > 0.005) {
-        sheetHighlightOpacity = THREE.MathUtils.damp(sheetHighlightOpacity, sheetGoal, 12, dt);
+        sheetHighlightOpacity = THREE.MathUtils.damp(sheetHighlightOpacity, sheetGoal, 8, dt);
         (world.sheetHighlight.material as THREE.MeshBasicMaterial).opacity = sheetHighlightOpacity;
         needsAnotherFrame = true;
       }
 
       const chestHlGoal = hoveringChest ? 0.56 : 0;
       if (Math.abs(chestHighlightOpacity - chestHlGoal) > 0.005) {
-        chestHighlightOpacity = THREE.MathUtils.damp(chestHighlightOpacity, chestHlGoal, 12, dt);
+        chestHighlightOpacity = THREE.MathUtils.damp(chestHighlightOpacity, chestHlGoal, 8, dt);
         (world.chestHighlight.material as THREE.MeshBasicMaterial).opacity = chestHighlightOpacity;
         needsAnotherFrame = true;
       }
 
       const diceHlGoal = hoveringDice ? 0.56 : 0;
       if (Math.abs(diceHighlightOpacity - diceHlGoal) > 0.005) {
-        diceHighlightOpacity = THREE.MathUtils.damp(diceHighlightOpacity, diceHlGoal, 12, dt);
+        diceHighlightOpacity = THREE.MathUtils.damp(diceHighlightOpacity, diceHlGoal, 8, dt);
         (world.diceHighlight.material as THREE.MeshBasicMaterial).opacity = diceHighlightOpacity;
         needsAnotherFrame = true;
       }
@@ -625,9 +625,9 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         Math.abs(chestBadgeY - badgeYGoal) > 0.006 ||
         Math.abs(chestGlow - glowGoal) > 0.1
       ) {
-        chestLidAngle = THREE.MathUtils.damp(chestLidAngle, lidGoal, 7.5, dt);
-        chestBadgeY = THREE.MathUtils.damp(chestBadgeY, badgeYGoal, 6.2, dt);
-        chestGlow = THREE.MathUtils.damp(chestGlow, glowGoal, 7.0, dt);
+        chestLidAngle = THREE.MathUtils.damp(chestLidAngle, lidGoal, 4.8, dt);
+        chestBadgeY = THREE.MathUtils.damp(chestBadgeY, badgeYGoal, 4.0, dt);
+        chestGlow = THREE.MathUtils.damp(chestGlow, glowGoal, 4.4, dt);
         world.chestLidPivot.rotation.x = chestLidAngle;
         world.chestBadgesGroup.position.y = chestBadgeY;
         world.chestGlowLight.intensity = chestGlow;

@@ -201,11 +201,11 @@ a:focus-visible {
 @keyframes dndScrollFromOrigin {
   0% {
     opacity: 0;
-    transform: translate3d(var(--dnd-dx, 0px), var(--dnd-dy, 36px), 0) scale(0.18) rotate(-2.5deg);
+    transform: translate3d(var(--dnd-dx, 0px), var(--dnd-dy, 36px), 0) scale(0.22) rotate(-2deg);
   }
-  62% {
+  70% {
     opacity: 1;
-    transform: translate3d(0, -4px, 0) scale(1.015) rotate(0.3deg);
+    transform: translate3d(0, -2px, 0) scale(1.008) rotate(0.15deg);
   }
   100% {
     opacity: 1;
@@ -216,11 +216,11 @@ a:focus-visible {
 @keyframes dndDicePop {
   0% {
     opacity: 0;
-    transform: scale(0.52) rotate(-10deg);
+    transform: scale(0.58) rotate(-8deg);
   }
-  58% {
+  65% {
     opacity: 1;
-    transform: scale(1.09) rotate(2deg);
+    transform: scale(1.06) rotate(1.5deg);
   }
   100% {
     opacity: 1;
@@ -229,16 +229,16 @@ a:focus-visible {
 }
 
 .dnd-backdrop-enter {
-  animation: dndBackdropIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: dndBackdropIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .dnd-scroll-enter {
-  animation: dndScrollFromOrigin 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: dndScrollFromOrigin 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
 
 .dnd-dice-pop {
-  animation: dndDicePop 290ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: dndDicePop 440ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .dnd-badge-stage {
@@ -247,7 +247,7 @@ a:focus-visible {
 
 .dnd-badge-3d {
   transform-style: preserve-3d;
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 

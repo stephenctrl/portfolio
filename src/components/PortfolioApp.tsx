@@ -244,7 +244,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         openTimerRef.current = window.setTimeout(() => {
           setSheetOrigin(boardRef.current?.getSheetOrigin() ?? resolvedOrigin);
           setSheetOpen(true);
-        }, 160);
+        }, 260);
       } else {
         setSheetOpen(true);
       }
@@ -270,7 +270,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         openTimerRef.current = window.setTimeout(() => {
           setChestOrigin(boardRef.current?.getChestOrigin() ?? resolvedOrigin);
           setChestModalOpen(true);
-        }, 210);
+        }, 320);
       } else {
         setChestModalOpen(true);
       }
@@ -296,7 +296,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         openTimerRef.current = window.setTimeout(() => {
           setDiceOrigin(boardRef.current?.getDiceOrigin() ?? resolvedOrigin);
           setDiceOpen(true);
-        }, 210);
+        }, 320);
       } else {
         setDiceOpen(true);
       }

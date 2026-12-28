@@ -1,10 +1,13 @@
-name: CI Build Check
+name: CI & Repo Sync
 
 on:
   push:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+  schedule:
+    # Weekly sync every Monday at 00:00 UTC
+    - cron: "0 0 * * 1"
   workflow_dispatch:
 
 jobs:
@@ -28,3 +31,36 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+  sync-repos:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync GitHub repositories snapshot
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: npx --yes tsx scripts/fetch-repos.ts
+
+      - name: Commit updated projects snapshot
+        run: |
+          if git diff --quiet src/data/projects.json; then
+            echo "No repository snapshot changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/projects.json
+          git commit -m "chore: sync GitHub repositories snapshot"
+          git push
+
