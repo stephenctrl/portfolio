@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ProfileData, VectorCoord } from '../types/portfolio';
+import type { CertificationBadge, ProfileData, VectorCoord } from '../types/portfolio';
 import {
   createBannerTexture,
   createDetailedCharacterSheetTexture,
@@ -19,8 +19,20 @@ export interface MapMetrics {
   scale: number;
   sheetX: number;
   sheetZ: number;
+  chestX: number;
+  chestZ: number;
+  diceX: number;
+  diceZ: number;
   tableW: number;
   tableD: number;
+}
+
+export interface DiceActor {
+  mesh: THREE.Group;
+  restX: number;
+  restY: number;
+  restZ: number;
+  restRotY: number;
 }
 
 export interface TabletopWorld {
@@ -28,6 +40,14 @@ export interface TabletopWorld {
   metrics: MapMetrics;
   sheetHitBox: THREE.Mesh;
   sheetHighlight: THREE.Mesh;
+  chestHitBox: THREE.Mesh;
+  chestHighlight: THREE.Mesh;
+  chestLidPivot: THREE.Group;
+  chestBadgesGroup: THREE.Group;
+  chestGlowLight: THREE.PointLight;
+  diceActors: DiceActor[];
+  diceHitBox: THREE.Mesh;
+  diceHighlight: THREE.Mesh;
   vectorReticle: THREE.Group;
   dropBeam: THREE.Mesh;
   getTerrainHeightAt: (x: number, z: number) => number;
@@ -46,9 +66,27 @@ export function computeMapMetrics(repoCount: number): MapMetrics {
   const centerZ = 0.25;
   const sheetX = centerX - width / 2 - 3.4;
   const sheetZ = 0.55;
+  const chestX = centerX - width / 2 - 2.35;
+  const chestZ = centerZ + depth / 2 - 0.35;
+  const diceX = centerX + width / 2 + 1.55;
+  const diceZ = centerZ + 2.85;
   const tableW = Math.max(23.5, width + 13.5);
   const tableD = Math.max(13.5, depth + 5.6);
-  return { width, depth, centerX, centerZ, scale, sheetX, sheetZ, tableW, tableD };
+  return {
+    width,
+    depth,
+    centerX,
+    centerZ,
+    scale,
+    sheetX,
+    sheetZ,
+    chestX,
+    chestZ,
+    diceX,
+    diceZ,
+    tableW,
+    tableD,
+  };
 }
 
 function vHash2(x: number, z: number): number {
@@ -180,11 +218,12 @@ function makeTerrainFunctions(metrics: MapMetrics) {
 
 export function buildTabletopWorld(
   profile: ProfileData,
+  certifications: CertificationBadge[],
   repoCount: number
 ): TabletopWorld {
   const root = new THREE.Group();
   const metrics = computeMapMetrics(repoCount);
-  const { width, depth, centerX, centerZ, scale, sheetX, sheetZ, tableW, tableD } = metrics;
+  const { width, depth, centerX, centerZ, scale, sheetX, sheetZ, chestX, chestZ, tableW, tableD } = metrics;
   const { getTerrainHeightAt, clampToLandscape, getDefaultVectorSpots } =
     makeTerrainFunctions(metrics);
 
@@ -319,14 +358,31 @@ export function buildTabletopWorld(
     sheetZ
   );
 
-  // 8. Pure-Voxel Static Tabletop Props (pixelated candlestick & flame, tome, dice, tankard)
-  buildVoxelTableProps(root, metrics);
+  // 8. Pure-Voxel Static Tabletop Props (candle, tome, tankard) + interactive dice!
+  const { diceActors, diceHitBox, diceHighlight } = buildVoxelTableProps(root, metrics);
+
+  // 9. Articulated Mini Voxel Treasure Chest containing 3D Certification Badges!
+  const {
+    chestHitBox,
+    chestHighlight,
+    chestLidPivot,
+    chestBadgesGroup,
+    chestGlowLight,
+  } = buildVoxelTreasureChest(root, certifications, chestX, chestZ);
 
   return {
     root,
     metrics,
     sheetHitBox,
     sheetHighlight,
+    chestHitBox,
+    chestHighlight,
+    chestLidPivot,
+    chestBadgesGroup,
+    chestGlowLight,
+    diceActors,
+    diceHitBox,
+    diceHighlight,
     vectorReticle,
     dropBeam,
     getTerrainHeightAt,
@@ -1111,9 +1167,12 @@ function buildStatSheetEasel(
   return { sheetHitBox, sheetHighlight };
 }
 
-// Pure-voxel static tabletop props (pixelated candle & wax drips & flame, tome, dice, tankard!)
-function buildVoxelTableProps(root: THREE.Group, metrics: MapMetrics) {
-  const { width, centerX, centerZ, depth } = metrics;
+// Pure-voxel static tabletop props (candle, tome, tankard) + interactive tumbling dice!
+function buildVoxelTableProps(
+  root: THREE.Group,
+  metrics: MapMetrics
+): { diceActors: DiceActor[]; diceHitBox: THREE.Mesh; diceHighlight: THREE.Mesh } {
+  const { width, centerX, centerZ, depth, diceX, diceZ } = metrics;
   const rightEdge = centerX + width / 2;
 
   // 1. PURE-VOXEL BRASS CANDLESTICK WITH DRIPPING WAX & PIXEL FLAME (static at rest!)
@@ -1123,7 +1182,6 @@ function buildVoxelTableProps(root: THREE.Group, metrics: MapMetrics) {
   const wax = 0xe8d9b5;
   const drip = 0xd6c396;
   const wick = 0x1c1816;
-  // Stepped saucer dish
   cv.fillBox(-4, 0, -4, 4, 0, 4, darkBrass, 'metal');
   cv.del(-4, 0, -4);
   cv.del(4, 0, -4);
@@ -1133,14 +1191,12 @@ function buildVoxelTableProps(root: THREE.Group, metrics: MapMetrics) {
   cv.fillBox(-3, 1, -3, 3, 1, 3, darkBrass, 'metal');
   cv.fillBox(-1, 2, -1, 1, 4, 1, brass, 'metal');
   cv.fillBox(-2, 4, -2, 2, 4, 2, brass, 'metal');
-  // Dripping cream pixel candle pillar
   cv.fillBox(-1, 5, -1, 1, 13, 1, wax, 'matte', 0.04);
   cv.set(-2, 11, 0, drip, 'matte');
   cv.set(-2, 10, 0, drip, 'matte');
   cv.set(2, 12, 1, drip, 'matte');
   cv.set(1, 9, 2, drip, 'matte');
   cv.set(0, 14, 0, wick, 'matte');
-  // Pixelated layered flame voxels
   cv.set(0, 15, 0, 0xe85d1a, 'emissive');
   cv.fillBox(-1, 15, 0, 1, 16, 0, 0xff9f29, 'emissive');
   cv.set(0, 16, 0, 0xfff08a, 'emissive');
@@ -1156,39 +1212,98 @@ function buildVoxelTableProps(root: THREE.Group, metrics: MapMetrics) {
 
   // 2. PURE-VOXEL LEATHER-BOUND DUNGEON MASTER TOME
   const tv = new VoxelGrid();
-  tv.fillBox(-6, 0, -8, 6, 0, 8, 0x471e1b, 'matte', 0.04); // bottom cover
-  tv.fillBox(-5, 1, -7, 5, 3, 7, 0xe0cea6, 'matte', 0.04); // stacked pixel pages
-  tv.fillBox(-6, 1, -8, -6, 3, 8, 0x3b1815, 'matte', 0.04); // spine
-  tv.fillBox(-6, 4, -8, 6, 4, 8, 0x4f211e, 'matte', 0.04); // top cover
-  // Brass corner clasps & pixel emblem
+  tv.fillBox(-6, 0, -8, 6, 0, 8, 0x471e1b, 'matte', 0.04);
+  tv.fillBox(-5, 1, -7, 5, 3, 7, 0xe0cea6, 'matte', 0.04);
+  tv.fillBox(-6, 1, -8, -6, 3, 8, 0x3b1815, 'matte', 0.04);
+  tv.fillBox(-6, 4, -8, 6, 4, 8, 0x4f211e, 'matte', 0.04);
   tv.fillBox(5, 4, -8, 6, 4, -7, brass, 'metal');
   tv.fillBox(5, 4, 7, 6, 4, 8, brass, 'metal');
   tv.fillBox(-1, 4, -2, 1, 4, 2, brass, 'metal');
   tv.fillBox(-2, 4, -1, 2, 4, 1, brass, 'metal');
-  tv.fillBox(6, 1, -1, 6, 3, 1, brass, 'metal'); // side latch
+  tv.fillBox(6, 1, -1, 6, 3, 1, brass, 'metal');
   const tome = tv.buildGroup({ voxelSize: 0.16, castShadow: true, receiveShadow: true });
   tome.position.set(rightEdge + 2.15, 0, centerZ - 1.75);
   tome.rotation.y = -0.34;
   root.add(tome);
 
-  // 3. PURE-VOXEL POLYHEDRAL DICE (blocky pixel d20/d12 gems with gold corner pips!)
+  // 3. INTERACTIVE PURE-VOXEL DICE TRAY + TUMBLING POLYHEDRAL DICE
+  const trayGroup = new THREE.Group();
+  trayGroup.position.set(diceX, 0, diceZ);
+  const feltMat = new THREE.MeshStandardMaterial({
+    map: createMicroSurfaceTexture('#5c1f1e', 16, 44),
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const trayFrameMat = new THREE.MeshStandardMaterial({
+    map: createMicroSurfaceTexture('#3b2314', 16, 45),
+    roughness: 0.8,
+    metalness: 0.08,
+  });
+  const trayBase = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.08, 2.5), feltMat);
+  trayBase.position.y = 0.04;
+  trayBase.receiveShadow = true;
+  trayGroup.add(trayBase);
+  const wallN = new THREE.Mesh(new THREE.BoxGeometry(2.95, 0.22, 0.14), trayFrameMat);
+  wallN.position.set(0, 0.11, -1.25);
+  const wallS = wallN.clone();
+  wallS.position.z = 1.25;
+  const wallW = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 2.64), trayFrameMat);
+  wallW.position.set(-1.4, 0.11, 0);
+  const wallE = wallW.clone();
+  wallE.position.x = 1.4;
+  trayGroup.add(wallN, wallS, wallW, wallE);
+
+  const diceHighlight = new THREE.Mesh(
+    new THREE.BoxGeometry(3.12, 0.05, 2.86),
+    new THREE.MeshBasicMaterial({
+      color: 0xf4c95d,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+  );
+  diceHighlight.position.y = 0.03;
+  trayGroup.add(diceHighlight);
+
+  const diceHitBox = new THREE.Mesh(
+    new THREE.BoxGeometry(3.15, 1.35, 2.9),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  diceHitBox.position.y = 0.6;
+  diceHitBox.layers.set(1);
+  diceHitBox.userData = { type: 'dice' };
+  trayGroup.add(diceHitBox);
+  root.add(trayGroup);
+
   const dieColors = [0x1c7858, 0x5c3494, 0x9c282e];
-  const dieCoords: Array<[number, number, number]> = [
-    [rightEdge + 1.55, centerZ + 1.75, 0.3],
-    [rightEdge + 2.5, centerZ + 2.45, 0.8],
-    [rightEdge + 1.35, centerZ + 2.85, -0.4],
+  const dieOffsets: Array<[number, number, number]> = [
+    [-0.55, -0.45, 0.3],
+    [0.52, -0.05, 0.85],
+    [-0.35, 0.56, -0.4],
   ];
-  dieCoords.forEach(([dx, dz, ry], idx) => {
+  const diceActors: DiceActor[] = dieOffsets.map(([ox, oz, ry], idx) => {
     const dv = new VoxelGrid();
-    dv.fillBox(-1, 0, -1, 1, 2, 1, dieColors[idx], 'metal', 0.04);
-    dv.set(0, 3, 0, dieColors[idx], 'metal');
-    dv.set(-1, 2, 1, 0xf2cf72, 'emissive');
-    dv.set(1, 1, 1, 0xf2cf72, 'emissive');
-    dv.set(0, 3, 0, 0xf2cf72, 'emissive');
-    const die = dv.buildGroup({ voxelSize: 0.17, castShadow: true, receiveShadow: true });
-    die.position.set(dx, 0, dz);
-    die.rotation.y = ry;
-    root.add(die);
+    // Centered voxel gem cube so rotations tumble cleanly around its center of mass!
+    dv.fillBox(-1, -1, -1, 1, 1, 1, dieColors[idx], 'metal', 0.05);
+    dv.set(0, 2, 0, dieColors[idx], 'metal');
+    dv.set(0, -2, 0, dieColors[idx], 'metal');
+    dv.set(-1, 1, 1, 0xf2cf72, 'emissive');
+    dv.set(1, 0, 1, 0xf2cf72, 'emissive');
+    dv.set(0, 2, 0, 0xf2cf72, 'emissive');
+    dv.set(1, 1, -1, 0xf2cf72, 'emissive');
+    const dieInner = dv.buildGroup({ voxelSize: 0.175, castShadow: true, receiveShadow: true });
+    // voxel y spans [-2*s .. +3*s], so center is at +0.5*s
+    dieInner.position.y = -0.5 * 0.175;
+
+    const pivot = new THREE.Group();
+    pivot.add(dieInner);
+    const rx = diceX + ox;
+    const rz = diceZ + oz;
+    const restY = 0.08 + 2.5 * 0.175;
+    pivot.position.set(rx, restY, rz);
+    pivot.rotation.y = ry;
+    root.add(pivot);
+    return { mesh: pivot, restX: rx, restY, restZ: rz, restRotY: ry };
   });
 
   // 4. PURE-VOXEL OAK & IRON TAVERN TANKARD WITH FOAM CROWN
@@ -1202,12 +1317,170 @@ function buildVoxelTableProps(root: THREE.Group, metrics: MapMetrics) {
   mv.fillBox(-2, 1, -2, 2, 1, 2, iron, 'metal');
   mv.fillBox(-1, 6, -1, 1, 6, 1, foam, 'matte');
   mv.set(2, 5, 0, foam, 'matte');
-  // Blocky mug handle
   mv.fillBox(3, 4, 0, 4, 4, 0, oak, 'matte');
   mv.fillBox(4, 2, 0, 4, 3, 0, oak, 'matte');
   mv.fillBox(3, 1, 0, 4, 1, 0, oak, 'matte');
   const mug = mv.buildGroup({ voxelSize: 0.175, castShadow: true, receiveShadow: true });
-  mug.position.set(rightEdge + 2.35, 0, centerZ + 0.45);
+  mug.position.set(rightEdge + 2.35, 0, centerZ + 0.35);
   mug.rotation.y = -0.5;
   root.add(mug);
+
+  return { diceActors, diceHitBox, diceHighlight };
+}
+
+function buildTinyVoxelBadge(badge: CertificationBadge): THREE.Group {
+  const vg = new VoxelGrid();
+  const primary = new THREE.Color(badge.primaryColor).getHex();
+  const accent = new THREE.Color(badge.accentColor).getHex();
+
+  if (badge.shape === 'shield') {
+    vg.fillBox(-2, 1, 0, 2, 4, 0, accent, 'metal');
+    vg.fillBox(-1, 0, 0, 1, 3, 0, primary, 'matte');
+    vg.set(0, -1, 0, accent, 'metal');
+    vg.set(0, 2, 1, 0xfef08a, 'emissive');
+  } else if (badge.shape === 'gem') {
+    vg.fillBox(-1, 1, 0, 1, 3, 0, primary, 'metal');
+    vg.set(0, 4, 0, accent, 'emissive');
+    vg.set(0, 0, 0, accent, 'emissive');
+    vg.set(-2, 2, 0, accent, 'metal');
+    vg.set(2, 2, 0, accent, 'metal');
+  } else if (badge.shape === 'star') {
+    vg.fillBox(-1, 1, 0, 1, 3, 0, accent, 'metal');
+    vg.set(0, 4, 0, accent, 'emissive');
+    vg.set(0, 0, 0, accent, 'metal');
+    vg.set(-2, 2, 0, accent, 'metal');
+    vg.set(2, 2, 0, accent, 'metal');
+    vg.set(0, 2, 1, primary, 'emissive');
+  } else if (badge.shape === 'compass') {
+    vg.fillBox(-2, 1, 0, 2, 3, 0, primary, 'matte');
+    vg.fillBox(-1, 0, 0, 1, 4, 0, primary, 'matte');
+    vg.set(0, 2, 1, accent, 'emissive');
+    vg.set(0, 4, 0, accent, 'metal');
+    vg.set(0, 0, 0, accent, 'metal');
+    vg.set(-2, 2, 0, accent, 'metal');
+    vg.set(2, 2, 0, accent, 'metal');
+  } else {
+    vg.fillBox(-2, 1, 0, 2, 3, 0, primary, 'matte');
+    vg.fillBox(-1, 0, 0, 1, 4, 0, primary, 'matte');
+    vg.fillBox(-1, 1, 1, 1, 3, 1, accent, 'metal');
+  }
+  return vg.buildGroup({ voxelSize: 0.088, castShadow: true, receiveShadow: false });
+}
+
+// Pure-voxel oak, iron & gold mini treasure chest containing nested 3D certification badges!
+function buildVoxelTreasureChest(
+  root: THREE.Group,
+  certifications: CertificationBadge[],
+  posX: number,
+  posZ: number
+): {
+  chestHitBox: THREE.Mesh;
+  chestHighlight: THREE.Mesh;
+  chestLidPivot: THREE.Group;
+  chestBadgesGroup: THREE.Group;
+  chestGlowLight: THREE.PointLight;
+} {
+  const chestGroup = new THREE.Group();
+  chestGroup.position.set(posX, 0, posZ);
+  chestGroup.rotation.y = 0.52;
+
+  const vox = 0.14;
+  const oak = 0x5c361e;
+  const darkOak = 0x3b2112;
+  const iron = 0x26282e;
+  const gold = 0xd6a642;
+  const velvet = 0x7c1f1a;
+
+  // Lower hollow oak chest body
+  const baseVg = new VoxelGrid();
+  baseVg.fillBox(-7, 0, -4, 7, 0, 4, darkOak, 'matte', 0.05);
+  // Front & back walls
+  baseVg.fillBox(-7, 1, -4, 7, 5, -4, oak, 'matte', 0.05);
+  baseVg.fillBox(-7, 1, 4, 7, 5, 4, oak, 'matte', 0.05);
+  // Left & right walls
+  baseVg.fillBox(-7, 1, -3, -7, 5, 3, oak, 'matte', 0.05);
+  baseVg.fillBox(7, 1, -3, 7, 5, 3, oak, 'matte', 0.05);
+  // Iron vertical reinforcement bands & brass bottom corners
+  for (const bx of [-7, -4, 4, 7]) {
+    baseVg.fillBox(bx, 0, -4, bx, 5, -4, iron, 'metal');
+    baseVg.fillBox(bx, 0, 4, bx, 5, 4, iron, 'metal');
+  }
+  baseVg.fillBox(-7, 0, -4, -6, 1, -4, gold, 'metal');
+  baseVg.fillBox(6, 0, -4, 7, 1, -4, gold, 'metal');
+  baseVg.fillBox(-7, 0, 4, -6, 1, 4, gold, 'metal');
+  baseVg.fillBox(6, 0, 4, 7, 1, 4, gold, 'metal');
+  // Ornate golden front clasp lockplate
+  baseVg.fillBox(-1, 3, 5, 1, 5, 5, gold, 'metal');
+  baseVg.set(0, 4, 5, iron, 'metal');
+  // Crimson velvet interior tray floor
+  baseVg.fillBox(-6, 1, -3, 6, 2, 3, velvet, 'matte', 0.03);
+
+  const baseMesh = baseVg.buildGroup({ voxelSize: vox, castShadow: true, receiveShadow: true });
+  chestGroup.add(baseMesh);
+
+  // Hinged curved voxel lid pivoted strictly along the back upper rim (z = -4 * vox, y = 6 * vox)
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 6 * vox, -4 * vox);
+
+  const lidVg = new VoxelGrid();
+  // Offset forward along +Z so lid closes directly on top of base walls (local z: 0..8)
+  lidVg.fillBox(-7, 0, 0, 7, 1, 8, oak, 'matte', 0.05);
+  lidVg.fillBox(-7, 2, 1, 7, 2, 7, oak, 'matte', 0.05);
+  lidVg.fillBox(-6, 3, 2, 6, 3, 6, darkOak, 'matte', 0.05);
+  for (const bx of [-7, -4, 4, 7]) {
+    lidVg.fillBox(bx, 0, 0, bx, 1, 8, iron, 'metal');
+    lidVg.fillBox(bx, 2, 1, bx, 2, 7, iron, 'metal');
+  }
+  lidVg.fillBox(-1, 0, 8, 1, 1, 9, gold, 'metal'); // front latch lip
+  lidVg.fillBox(-1, 2, 3, 1, 3, 5, gold, 'metal'); // crown crest plate
+
+  const lidMesh = lidVg.buildGroup({ voxelSize: vox, castShadow: true, receiveShadow: true });
+  // voxelBuilder maps z=0..8 directly to local z=-0.5*vox..+8.5*vox, flush on top of base walls
+  lidMesh.position.set(0, 0, 0);
+  lidPivot.add(lidMesh);
+  chestGroup.add(lidPivot);
+
+  // Nested 3D voxel certification badges inside the chest (rise cleanly when lid opens!)
+  const chestBadgesGroup = new THREE.Group();
+  chestBadgesGroup.position.set(0, 0.38, 0);
+  const visibleBadges = certifications.slice(0, 5);
+  visibleBadges.forEach((badge, idx) => {
+    const bm = buildTinyVoxelBadge(badge);
+    const spread = (idx - (visibleBadges.length - 1) / 2) * 0.42;
+    const arcZ = Math.abs(idx - (visibleBadges.length - 1) / 2) * 0.06;
+    bm.position.set(spread, 0, arcZ);
+    bm.rotation.y = (idx - (visibleBadges.length - 1) / 2) * -0.18;
+    chestBadgesGroup.add(bm);
+  });
+  chestGroup.add(chestBadgesGroup);
+
+  // Soft warm treasure light inside chest (0 when closed, lights up when opened!)
+  const chestGlowLight = new THREE.PointLight(0xffcf6e, 0, 8, 1.4);
+  chestGlowLight.position.set(0, 1.2, 0.2);
+  chestGroup.add(chestGlowLight);
+
+  // Pixel hover highlight plate underneath chest
+  const chestHighlight = new THREE.Mesh(
+    new THREE.BoxGeometry(2.55, 0.06, 1.65),
+    new THREE.MeshBasicMaterial({
+      color: 0xf4c95d,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+  );
+  chestHighlight.position.y = 0.03;
+  chestGroup.add(chestHighlight);
+
+  const chestHitBox = new THREE.Mesh(
+    new THREE.BoxGeometry(2.55, 1.85, 1.75),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  chestHitBox.position.y = 0.9;
+  chestHitBox.layers.set(1);
+  chestHitBox.userData = { type: 'chest' };
+  chestGroup.add(chestHitBox);
+
+  root.add(chestGroup);
+  return { chestHitBox, chestHighlight, chestLidPivot: lidPivot, chestBadgesGroup, chestGlowLight };
 }

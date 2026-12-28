@@ -117,6 +117,67 @@ class DndAudioEngine {
     gain.connect(ctx.destination);
     noise.start(now);
   }
+
+  playChestOpen(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Low creaking oak lid latch release
+    const creak = ctx.createOscillator();
+    const creakGain = ctx.createGain();
+    creak.type = 'sawtooth';
+    creak.frequency.setValueAtTime(115, now);
+    creak.frequency.exponentialRampToValueAtTime(210, now + 0.14);
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(420, now);
+    creakGain.gain.setValueAtTime(0.055, now);
+    creakGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    creak.connect(lpf);
+    lpf.connect(creakGain);
+    creakGain.connect(ctx.destination);
+    creak.start(now);
+    creak.stop(now + 0.17);
+
+    // Warm treasure chime chord
+    [440, 554.37, 659.25, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + 0.08 + i * 0.045;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.04, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  playDiceRoll(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const offsets = [0, 0.075, 0.16, 0.255, 0.36, 0.49, 0.65];
+    offsets.forEach((off, idx) => {
+      const t = now + off;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const base = 360 + ((idx * 97) % 240);
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.45, t + 0.04);
+      const amp = Math.max(0.025, 0.09 - idx * 0.009);
+      gain.gain.setValueAtTime(amp, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.055);
+    });
+  }
 }
 
 export const dndAudio = new DndAudioEngine();

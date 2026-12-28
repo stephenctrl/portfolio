@@ -4,9 +4,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
   CameraPreset,
+  CertificationBadge,
   PieceArchetype,
   ProfileData,
   ProjectRepo,
+  ScreenOrigin,
   VectorCoord,
 } from '../types/portfolio';
 import { createMiniaturePiece, type BuiltMiniature } from '../lib/miniatures';
@@ -25,20 +27,35 @@ export interface HeldPieceInfo {
 }
 
 export interface HoverInfo {
-  kind: 'piece' | 'sheet';
+  kind: 'piece' | 'sheet' | 'chest' | 'dice';
   label: string;
   screenX: number;
   screenY: number;
 }
 
+export interface BoardCanvasHandle {
+  moveCameraTo: (preset: CameraPreset) => void;
+  focusPiece: (repoName: string) => ScreenOrigin | null;
+  getSheetOrigin: () => ScreenOrigin;
+  getChestOrigin: () => ScreenOrigin;
+  getDiceOrigin: () => ScreenOrigin;
+  triggerDiceRoll: () => void;
+  resetPieces: () => void;
+}
+
 interface DnDBoardCanvasProps {
   projects: ProjectRepo[];
   profile: ProfileData;
+  certifications: CertificationBadge[];
+  chestOpen: boolean;
   cameraPreset: CameraPreset;
   presetTrigger: number;
   resetLayoutTrigger: number;
-  onSelectRepo: (repo: ProjectRepo, archetype: PieceArchetype) => void;
-  onOpenSheet: () => void;
+  handleRef?: React.MutableRefObject<BoardCanvasHandle | null>;
+  onSelectRepo: (repo: ProjectRepo, archetype: PieceArchetype, origin: ScreenOrigin) => void;
+  onOpenSheet: (origin: ScreenOrigin) => void;
+  onOpenChest: (origin: ScreenOrigin) => void;
+  onOpenDice: (origin: ScreenOrigin) => void;
   onHoldUpdate: (info: HeldPieceInfo | null) => void;
   onHoverUpdate: (info: HoverInfo | null) => void;
   onContextLost: (lost: boolean) => void;
@@ -98,14 +115,36 @@ interface PieceRuntime {
   bouncePhase: number;
 }
 
+interface DicePhysicsState {
+  active: boolean;
+  y: number;
+  vy: number;
+  x: number;
+  vx: number;
+  z: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
+  bounces: number;
+}
+
 export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   projects,
   profile,
+  certifications,
+  chestOpen,
   cameraPreset,
   presetTrigger,
   resetLayoutTrigger,
+  handleRef,
   onSelectRepo,
   onOpenSheet,
+  onOpenChest,
+  onOpenDice,
   onHoldUpdate,
   onHoverUpdate,
   onContextLost,
@@ -114,6 +153,8 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   const callbacksRef = useRef({
     onSelectRepo,
     onOpenSheet,
+    onOpenChest,
+    onOpenDice,
     onHoldUpdate,
     onHoverUpdate,
     onContextLost,
@@ -121,16 +162,21 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   callbacksRef.current = {
     onSelectRepo,
     onOpenSheet,
+    onOpenChest,
+    onOpenDice,
     onHoldUpdate,
     onHoverUpdate,
     onContextLost,
   };
+  const chestOpenRef = useRef(chestOpen);
+  chestOpenRef.current = chestOpen;
+  const certificationsRef = useRef(certifications);
+  certificationsRef.current = certifications;
 
-  const apiRef = useRef<{
-    moveCameraTo: (preset: CameraPreset) => void;
-    resetPieces: () => void;
+  const apiRef = useRef<(BoardCanvasHandle & {
+    setChestOpen: (open: boolean) => void;
     rebuildForProjects: (next: ProjectRepo[]) => void;
-  } | null>(null);
+  }) | null>(null);
   const initialProjectsRef = useRef(projects);
 
   useEffect(() => {
@@ -211,7 +257,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
 
-    let world: TabletopWorld = buildTabletopWorld(profile, projects.length);
+    let world: TabletopWorld = buildTabletopWorld(
+      profile,
+      certificationsRef.current,
+      projects.length
+    );
     scene.add(world.root);
 
     function getPresetCoords(preset: CameraPreset) {
@@ -222,16 +272,28 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
           target: [m.sheetX + 0.1, 2.55, m.sheetZ + 0.1] as [number, number, number],
         };
       }
+      if (preset === 'chest') {
+        return {
+          pos: [m.chestX + 1.9, 3.1, m.chestZ + 4.35] as [number, number, number],
+          target: [m.chestX + 0.05, 0.75, m.chestZ] as [number, number, number],
+        };
+      }
+      if (preset === 'dice') {
+        return {
+          pos: [m.diceX + 1.35, 4.15, m.diceZ + 4.25] as [number, number, number],
+          target: [m.diceX - 0.1, 0.38, m.diceZ] as [number, number, number],
+        };
+      }
       if (preset === 'overview') {
         return {
           pos: [m.centerX * 0.4, 10.6 + m.scale * 1.8, 7.6 + m.scale * 1.4] as [number, number, number],
           target: [m.centerX * 0.35, 0.5, m.centerZ] as [number, number, number],
         };
       }
-      // Default hero board view framing 3D stat sheet, voxel relief map & tavern interior!
+      // Default hero board view framing 3D stat sheet, mini chest, voxel relief map, dice & tavern!
       return {
-        pos: [m.centerX - 1.5, 6.8 + m.scale * 1.6, 12.2 + m.scale * 2.1] as [number, number, number],
-        target: [m.centerX * 0.25, 0.85, m.centerZ - 0.3] as [number, number, number],
+        pos: [m.centerX - 0.55, 7.15 + m.scale * 1.65, 13.85 + m.scale * 2.15] as [number, number, number],
+        target: [m.centerX * 0.55, 0.78, m.centerZ - 0.15] as [number, number, number],
       };
     }
 
@@ -241,11 +303,47 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     controls.update();
 
     let pieces: PieceRuntime[] = [];
-    let interactiveHits: THREE.Object3D[] = [world.sheetHitBox];
+    let interactiveHits: THREE.Object3D[] = [world.sheetHitBox, world.chestHitBox, world.diceHitBox];
     let savedLayout: Record<string, VectorCoord> = loadSavedVectorLayout(
       projects,
       world.clampToLandscape
     );
+
+    let dicePhys: DicePhysicsState[] = world.diceActors.map((a) => ({
+      active: false,
+      y: a.restY,
+      vy: 0,
+      x: a.restX,
+      vx: 0,
+      z: a.restZ,
+      vz: 0,
+      rx: 0,
+      ry: a.restRotY,
+      rz: 0,
+      vrx: 0,
+      vry: 0,
+      vrz: 0,
+      bounces: 0,
+    }));
+
+    function syncDicePhysFromWorld() {
+      dicePhys = world.diceActors.map((a) => ({
+        active: false,
+        y: a.restY,
+        vy: 0,
+        x: a.restX,
+        vx: 0,
+        z: a.restZ,
+        vz: 0,
+        rx: 0,
+        ry: a.restRotY,
+        rz: 0,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        bounces: 0,
+      }));
+    }
 
     function disposeGroupContents(grp: THREE.Object3D) {
       grp.traverse((obj) => {
@@ -274,7 +372,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         p.shadow.geometry.dispose();
       }
       pieces = [];
-      interactiveHits = [world.sheetHitBox];
+      interactiveHits = [world.sheetHitBox, world.chestHitBox, world.diceHitBox];
     }
 
     function nudgeAwayFromNeighbors(
@@ -385,14 +483,23 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     let downY = 0;
     let pressedPiece: PieceRuntime | null = null;
     let pressedSheet = false;
+    let pressedChest = false;
+    let pressedDice = false;
     let draggingPiece: PieceRuntime | null = null;
     let dragOffsetX = 0;
     let dragOffsetZ = 0;
     let hoveredPiece: PieceRuntime | null = null;
     let hoveringSheet = false;
+    let hoveringChest = false;
+    let hoveringDice = false;
     let lastHoverCast = 0;
     let cameraAnimating = false;
     let sheetHighlightOpacity = 0;
+    let chestHighlightOpacity = 0;
+    let diceHighlightOpacity = 0;
+    let chestLidAngle = chestOpenRef.current ? -1.58 : 0;
+    let chestBadgeY = chestOpenRef.current ? 1.12 : 0.38;
+    let chestGlow = chestOpenRef.current ? 14 : 0;
     let holdTimer: number | null = null;
 
     function setReticleOpacity(val: number) {
@@ -411,15 +518,57 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     }
 
-    function projectPieceToScreen(piece: PieceRuntime): { x: number; y: number } {
-      _vec3.copy(piece.built.group.position);
-      _vec3.y += 1.5;
-      _vec3.project(camera);
+    function projectWorldPoint(x: number, y: number, z: number): ScreenOrigin {
+      _vec3.set(x, y, z).project(camera);
       const rect = renderer.domElement.getBoundingClientRect();
       return {
-        x: rect.left + ((_vec3.x + 1) / 2) * rect.width,
-        y: rect.top + (-(_vec3.y - 1) / 2) * rect.height,
+        x: Math.round(rect.left + ((_vec3.x + 1) / 2) * rect.width),
+        y: Math.round(rect.top + (-(_vec3.y - 1) / 2) * rect.height),
       };
+    }
+
+    function projectPieceToScreen(piece: PieceRuntime): ScreenOrigin {
+      return projectWorldPoint(
+        piece.built.group.position.x,
+        piece.built.group.position.y + 1.5,
+        piece.built.group.position.z
+      );
+    }
+
+    function focusCameraOnPiece(piece: PieceRuntime): ScreenOrigin {
+      const px = piece.built.group.position.x;
+      const py = piece.built.group.position.y;
+      const pz = piece.built.group.position.z;
+      _camGoalTarget.set(px, py + 0.65, pz);
+      _camGoalPos.set(px - 0.85, py + 2.55, pz + 4.35);
+      cameraAnimating = true;
+      requestRender();
+      return projectWorldPoint(px, py + 0.85, pz);
+    }
+
+    function launchDiceTumble() {
+      const { diceX, diceZ } = world.metrics;
+      world.diceActors.forEach((actor, idx) => {
+        const s = dicePhys[idx];
+        s.active = true;
+        s.x = actor.restX;
+        s.z = actor.restZ;
+        s.y = actor.restY + 0.15;
+        s.vy = 5.4 + idx * 0.72 + Math.random() * 0.9;
+        s.vx = (Math.random() - 0.5) * 1.4;
+        s.vz = (Math.random() - 0.5) * 1.3;
+        s.vrx = (Math.random() > 0.5 ? 1 : -1) * (10 + Math.random() * 5);
+        s.vry = (Math.random() > 0.5 ? 1 : -1) * (8 + Math.random() * 5);
+        s.vrz = (Math.random() > 0.5 ? 1 : -1) * (9 + Math.random() * 5);
+        s.bounces = 0;
+        // Nudge slightly inside tray center
+        if (Math.hypot(s.x - diceX, s.z - diceZ) > 1.2) {
+          s.x = diceX + (idx - 1) * 0.45;
+          s.z = diceZ + (idx % 2 === 0 ? -0.25 : 0.35);
+        }
+      });
+      dndAudio.playDiceRoll();
+      requestRender();
     }
 
     function stepScene(): boolean {
@@ -430,12 +579,12 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       let needsAnotherFrame = false;
 
       if (cameraAnimating) {
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, 5.4, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, 5.4, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, 5.4, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, 5.4, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, 5.4, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, 5.4, dt);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, 5.8, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, 5.8, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, 5.8, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, 5.8, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, 5.8, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, 5.8, dt);
         if (
           camera.position.distanceToSquared(_camGoalPos) < 0.002 &&
           controls.target.distanceToSquared(_camGoalTarget) < 0.002
@@ -451,6 +600,97 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         sheetHighlightOpacity = THREE.MathUtils.damp(sheetHighlightOpacity, sheetGoal, 12, dt);
         (world.sheetHighlight.material as THREE.MeshBasicMaterial).opacity = sheetHighlightOpacity;
         needsAnotherFrame = true;
+      }
+
+      const chestHlGoal = hoveringChest ? 0.56 : 0;
+      if (Math.abs(chestHighlightOpacity - chestHlGoal) > 0.005) {
+        chestHighlightOpacity = THREE.MathUtils.damp(chestHighlightOpacity, chestHlGoal, 12, dt);
+        (world.chestHighlight.material as THREE.MeshBasicMaterial).opacity = chestHighlightOpacity;
+        needsAnotherFrame = true;
+      }
+
+      const diceHlGoal = hoveringDice ? 0.56 : 0;
+      if (Math.abs(diceHighlightOpacity - diceHlGoal) > 0.005) {
+        diceHighlightOpacity = THREE.MathUtils.damp(diceHighlightOpacity, diceHlGoal, 12, dt);
+        (world.diceHighlight.material as THREE.MeshBasicMaterial).opacity = diceHighlightOpacity;
+        needsAnotherFrame = true;
+      }
+
+      // Articulated Treasure Chest lid + rising 3D badges + golden interior glow
+      const lidGoal = chestOpenRef.current ? -1.58 : 0;
+      const badgeYGoal = chestOpenRef.current ? 1.12 : 0.38;
+      const glowGoal = chestOpenRef.current ? 14 : 0;
+      if (
+        Math.abs(chestLidAngle - lidGoal) > 0.006 ||
+        Math.abs(chestBadgeY - badgeYGoal) > 0.006 ||
+        Math.abs(chestGlow - glowGoal) > 0.1
+      ) {
+        chestLidAngle = THREE.MathUtils.damp(chestLidAngle, lidGoal, 7.5, dt);
+        chestBadgeY = THREE.MathUtils.damp(chestBadgeY, badgeYGoal, 6.2, dt);
+        chestGlow = THREE.MathUtils.damp(chestGlow, glowGoal, 7.0, dt);
+        world.chestLidPivot.rotation.x = chestLidAngle;
+        world.chestBadgesGroup.position.y = chestBadgeY;
+        world.chestGlowLight.intensity = chestGlow;
+        needsAnotherFrame = true;
+      }
+
+      // Physical tumbling voxel dice simulation inside felt dice tray
+      const { diceX, diceZ } = world.metrics;
+      for (let i = 0; i < dicePhys.length; i++) {
+        const s = dicePhys[i];
+        if (!s.active) continue;
+        const actor = world.diceActors[i];
+        s.vy -= 18.5 * dt;
+        s.x += s.vx * dt;
+        s.z += s.vz * dt;
+        s.y += s.vy * dt;
+        s.rx += s.vrx * dt;
+        s.ry += s.vry * dt;
+        s.rz += s.vrz * dt;
+
+        // Soft containment inside wooden felt tray walls
+        const minX = diceX - 0.88;
+        const maxX = diceX + 0.88;
+        const minZ = diceZ - 0.72;
+        const maxZ = diceZ + 0.72;
+        if (s.x < minX) {
+          s.x = minX;
+          s.vx = Math.abs(s.vx) * 0.65;
+        } else if (s.x > maxX) {
+          s.x = maxX;
+          s.vx = -Math.abs(s.vx) * 0.65;
+        }
+        if (s.z < minZ) {
+          s.z = minZ;
+          s.vz = Math.abs(s.vz) * 0.65;
+        } else if (s.z > maxZ) {
+          s.z = maxZ;
+          s.vz = -Math.abs(s.vz) * 0.65;
+        }
+
+        if (s.y <= actor.restY) {
+          s.y = actor.restY;
+          if (Math.abs(s.vy) > 1.05 && s.bounces < 4) {
+            s.vy = -s.vy * 0.48;
+            s.vx *= 0.64;
+            s.vz *= 0.64;
+            s.vrx *= 0.56;
+            s.vry *= 0.56;
+            s.vrz *= 0.56;
+            s.bounces += 1;
+          } else {
+            // Settle cleanly upright on nearest 90-degree face so it rests flat
+            s.active = false;
+            s.vy = 0;
+            s.vx = 0;
+            s.vz = 0;
+            s.rx = Math.round(s.rx / (Math.PI / 2)) * (Math.PI / 2);
+            s.rz = Math.round(s.rz / (Math.PI / 2)) * (Math.PI / 2);
+          }
+        }
+        actor.mesh.position.set(s.x, s.y, s.z);
+        actor.mesh.rotation.set(s.rx, s.ry, s.rz);
+        if (s.active) needsAnotherFrame = true;
       }
 
       for (let i = 0; i < pieces.length; i++) {
@@ -605,6 +845,16 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         return;
       }
 
+      if (hit.userData.type === 'chest') {
+        pressedChest = true;
+        return;
+      }
+
+      if (hit.userData.type === 'dice') {
+        pressedDice = true;
+        return;
+      }
+
       if (hit.userData.type === 'piece') {
         const found = pieces.find((p) => p.repo.name === hit.userData.repoName);
         if (!found) return;
@@ -663,9 +913,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       const hits = raycaster.intersectObjects(interactiveHits, false);
 
       if (hits.length === 0) {
-        const changed = hoveredPiece !== null || hoveringSheet;
+        const changed = hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringDice;
         hoveredPiece = null;
         hoveringSheet = false;
+        hoveringChest = false;
+        hoveringDice = false;
         renderer.domElement.style.cursor = 'grab';
         callbacksRef.current.onHoverUpdate(null);
         if (changed) requestRender();
@@ -674,19 +926,51 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
       const hit = hits[0].object;
       if (hit.userData.type === 'sheet') {
-        const changed = !hoveringSheet || hoveredPiece !== null;
+        const changed = !hoveringSheet || hoveredPiece !== null || hoveringChest || hoveringDice;
         hoveredPiece = null;
         hoveringSheet = true;
+        hoveringChest = false;
+        hoveringDice = false;
         renderer.domElement.style.cursor = 'pointer';
         callbacksRef.current.onHoverUpdate({
           kind: 'sheet',
-          label: 'Character Sheet · Click to open bio & focus',
+          label: 'Character Sheet · Click to inspect bio & skills',
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        if (changed) requestRender();
+      } else if (hit.userData.type === 'chest') {
+        const changed = !hoveringChest || hoveredPiece !== null || hoveringSheet || hoveringDice;
+        hoveredPiece = null;
+        hoveringSheet = false;
+        hoveringChest = true;
+        hoveringDice = false;
+        renderer.domElement.style.cursor = 'pointer';
+        callbacksRef.current.onHoverUpdate({
+          kind: 'chest',
+          label: 'Badge Chest · Click to open 3D certifications',
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        if (changed) requestRender();
+      } else if (hit.userData.type === 'dice') {
+        const changed = !hoveringDice || hoveredPiece !== null || hoveringSheet || hoveringChest;
+        hoveredPiece = null;
+        hoveringSheet = false;
+        hoveringChest = false;
+        hoveringDice = true;
+        renderer.domElement.style.cursor = 'pointer';
+        callbacksRef.current.onHoverUpdate({
+          kind: 'dice',
+          label: 'Dice Tray · Click to roll the polyhedral dice',
           screenX: e.clientX,
           screenY: e.clientY,
         });
         if (changed) requestRender();
       } else if (hit.userData.type === 'piece') {
         hoveringSheet = false;
+        hoveringChest = false;
+        hoveringDice = false;
         const found = pieces.find((p) => p.repo.name === hit.userData.repoName) ?? null;
         const changed = found !== hoveredPiece;
         hoveredPiece = found;
@@ -694,7 +978,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         if (found) {
           callbacksRef.current.onHoverUpdate({
             kind: 'piece',
-            label: `${found.repo.name} · Hold to lift & move · Click for details`,
+            label: `${found.repo.name} · Hold to lift · Click to preview`,
             screenX: e.clientX,
             screenY: e.clientY,
           });
@@ -717,7 +1001,42 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         pressedSheet = false;
         if (wasClick) {
           dndAudio.playParchment();
-          callbacksRef.current.onOpenSheet();
+          const origin = projectWorldPoint(world.metrics.sheetX, 2.55, world.metrics.sheetZ);
+          const cfg = getPresetCoords('sheet');
+          _camGoalPos.set(...cfg.pos);
+          _camGoalTarget.set(...cfg.target);
+          cameraAnimating = true;
+          requestRender();
+          callbacksRef.current.onOpenSheet(origin);
+        }
+        return;
+      }
+
+      if (pressedChest) {
+        pressedChest = false;
+        if (wasClick) {
+          dndAudio.playChestOpen();
+          const origin = projectWorldPoint(world.metrics.chestX, 0.9, world.metrics.chestZ);
+          const cfg = getPresetCoords('chest');
+          _camGoalPos.set(...cfg.pos);
+          _camGoalTarget.set(...cfg.target);
+          cameraAnimating = true;
+          requestRender();
+          callbacksRef.current.onOpenChest(origin);
+        }
+        return;
+      }
+
+      if (pressedDice) {
+        pressedDice = false;
+        if (wasClick) {
+          const origin = projectWorldPoint(world.metrics.diceX, 0.5, world.metrics.diceZ);
+          const cfg = getPresetCoords('dice');
+          _camGoalPos.set(...cfg.pos);
+          _camGoalTarget.set(...cfg.target);
+          cameraAnimating = true;
+          launchDiceTumble();
+          callbacksRef.current.onOpenDice(origin);
         }
         return;
       }
@@ -733,7 +1052,8 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
           piece.targetZ = piece.coord.z;
           piece.targetY = world.getTerrainHeightAt(piece.coord.x, piece.coord.z);
           dndAudio.playInspect();
-          callbacksRef.current.onSelectRepo(piece.repo, piece.built.archetype);
+          const origin = focusCameraOnPiece(piece);
+          callbacksRef.current.onSelectRepo(piece.repo, piece.built.archetype, origin);
         } else {
           const placed = nudgeAwayFromNeighbors(piece.targetX, piece.targetZ, piece.repo.name);
           piece.coord = placed;
@@ -750,7 +1070,8 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       } else if (pressedPiece && wasClick) {
         const piece = pressedPiece;
         dndAudio.playInspect();
-        callbacksRef.current.onSelectRepo(piece.repo, piece.built.archetype);
+        const origin = focusCameraOnPiece(piece);
+        callbacksRef.current.onSelectRepo(piece.repo, piece.built.archetype, origin);
       }
 
       pressedPiece = null;
@@ -793,13 +1114,28 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     };
     window.addEventListener('resize', onResize);
 
-    apiRef.current = {
+    const publicHandle: BoardCanvasHandle = {
       moveCameraTo: (preset: CameraPreset) => {
         const cfg = getPresetCoords(preset);
         _camGoalPos.set(...cfg.pos);
         _camGoalTarget.set(...cfg.target);
         cameraAnimating = true;
         requestRender();
+      },
+      focusPiece: (repoName: string) => {
+        const found = pieces.find((p) => p.repo.name === repoName);
+        if (!found) return null;
+        return focusCameraOnPiece(found);
+      },
+      getSheetOrigin: () => projectWorldPoint(world.metrics.sheetX, 2.55, world.metrics.sheetZ),
+      getChestOrigin: () => projectWorldPoint(world.metrics.chestX, 0.9, world.metrics.chestZ),
+      getDiceOrigin: () => projectWorldPoint(world.metrics.diceX, 0.5, world.metrics.diceZ),
+      triggerDiceRoll: () => {
+        const cfg = getPresetCoords('dice');
+        _camGoalPos.set(...cfg.pos);
+        _camGoalTarget.set(...cfg.target);
+        cameraAnimating = true;
+        launchDiceTumble();
       },
       resetPieces: () => {
         savedLayout = {};
@@ -820,13 +1156,23 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         dndAudio.playDrop();
         requestRender();
       },
+    };
+
+    if (handleRef) handleRef.current = publicHandle;
+
+    apiRef.current = {
+      ...publicHandle,
+      setChestOpen: (open: boolean) => {
+        chestOpenRef.current = open;
+        requestRender();
+      },
       rebuildForProjects: (next: ProjectRepo[]) => {
-        // Dynamically grow/shrink terrain map whenever repository count changes!
         if (next.length !== pieces.length) {
           scene.remove(world.root);
           disposeGroupContents(world.root);
-          world = buildTabletopWorld(profile, next.length);
+          world = buildTabletopWorld(profile, certificationsRef.current, next.length);
           scene.add(world.root);
+          syncDicePhysFromWorld();
         }
         savedLayout = loadSavedVectorLayout(next, world.clampToLandscape);
         buildPieces(next);
@@ -860,6 +1206,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
       apiRef.current = null;
+      if (handleRef) handleRef.current = null;
     };
     // Initialize WebGL canvas once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -869,6 +1216,10 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     if (presetTrigger === 0) return;
     apiRef.current?.moveCameraTo(cameraPreset);
   }, [cameraPreset, presetTrigger]);
+
+  useEffect(() => {
+    apiRef.current?.setChestOpen(chestOpen);
+  }, [chestOpen]);
 
   useEffect(() => {
     if (resetLayoutTrigger === 0) return;

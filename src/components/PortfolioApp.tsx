@@ -1,41 +1,41 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
-  ExternalLink,
-  GitBranch,
-  Globe,
+  Dices,
+  Package,
   RotateCcw,
   ScrollText,
-  Star,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { CERTIFICATIONS } from '../data/certifications';
 import { PROFILE } from '../data/profile';
-import { ARCHETYPE_META } from '../lib/miniatures';
+import { createRollResult } from '../lib/dice';
+import { ARCHETYPE_META, getArchetypeForRepo } from '../lib/miniatures';
 import { dndAudio } from '../lib/dndAudio';
 import { filterDescribedProjects, normalizeGithubRepos } from '../lib/repos';
-import type { CameraPreset, PieceArchetype, ProjectRepo } from '../types/portfolio';
+import type {
+  CameraPreset,
+  DiceRollResult,
+  DieType,
+  PieceArchetype,
+  ProjectRepo,
+  ScreenOrigin,
+} from '../types/portfolio';
+import { CertChestModal } from './CertChestModal';
+import { DiceRollerModal } from './DiceRollerModal';
 import {
   DnDBoardCanvas,
+  type BoardCanvasHandle,
   type HeldPieceInfo,
   type HoverInfo,
 } from './DnDBoardCanvas';
 import { PixelScroll } from './PixelScroll';
+import { RepoPreviewModal } from './RepoPreviewModal';
 
 interface PortfolioAppProps {
   initialProjects: ProjectRepo[];
-}
-
-function formatDate(iso?: string): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
 }
 
 function formatSize(kb?: number): string {
@@ -44,7 +44,26 @@ function formatSize(kb?: number): string {
   return `${kb} KB`;
 }
 
+function defaultOrigin(): ScreenOrigin {
+  if (typeof window === 'undefined') return { x: 640, y: 360 };
+  return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+}
+
+function computeOriginOffset(origin: ScreenOrigin): React.CSSProperties {
+  if (typeof window === 'undefined') return {};
+  const dx = Math.round(origin.x - window.innerWidth / 2);
+  const dy = Math.round(origin.y - window.innerHeight / 2);
+  return {
+    ['--dnd-dx' as string]: `${Math.max(-420, Math.min(420, dx))}px`,
+    ['--dnd-dy' as string]: `${Math.max(-320, Math.min(320, dy))}px`,
+  };
+}
+
 export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) => {
+  const boardRef = useRef<BoardCanvasHandle | null>(null);
+  const rollIdRef = useRef(1);
+  const openTimerRef = useRef<number | null>(null);
+
   const [projects, setProjects] = useState<ProjectRepo[]>(() =>
     filterDescribedProjects(initialProjects)
   );
@@ -57,11 +76,39 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
 
   const [heldPiece, setHeldPiece] = useState<HeldPieceInfo | null>(null);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+
   const [selectedRepo, setSelectedRepo] = useState<{
     repo: ProjectRepo;
     archetype: PieceArchetype;
+    origin: ScreenOrigin;
   } | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetOrigin, setSheetOrigin] = useState<ScreenOrigin>(() => defaultOrigin());
+
+  const [chestOpen, setChestOpen] = useState(false);
+  const [chestModalOpen, setChestModalOpen] = useState(false);
+  const [chestOrigin, setChestOrigin] = useState<ScreenOrigin>(() => defaultOrigin());
+
+  const [diceOpen, setDiceOpen] = useState(false);
+  const [diceOrigin, setDiceOrigin] = useState<ScreenOrigin>(() => defaultOrigin());
+  const [selectedDie, setSelectedDie] = useState<DieType>('d20');
+  const [currentRoll, setCurrentRoll] = useState<DiceRollResult>(() =>
+    createRollResult(0, 'd20', 20)
+  );
+  const [rollHistory, setRollHistory] = useState<DiceRollResult[]>([]);
+
+  const anyModalOpen = Boolean(selectedRepo || sheetOpen || chestModalOpen || diceOpen);
+
+  const clearPendingOpen = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearPendingOpen();
+  }, [clearPendingOpen]);
 
   // Opportunistically refresh public GitHub repositories with graceful fallback to bundled projects.json
   useEffect(() => {
@@ -83,16 +130,32 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     return () => controller.abort();
   }, []);
 
+  const closeAllModals = useCallback(
+    (returnToBoard = true) => {
+      clearPendingOpen();
+      setSelectedRepo(null);
+      setSheetOpen(false);
+      setChestModalOpen(false);
+      setChestOpen(false);
+      setDiceOpen(false);
+      if (returnToBoard) {
+        setCameraPreset('board');
+        boardRef.current?.moveCameraTo('board');
+      }
+    },
+    [clearPendingOpen]
+  );
+
   // Keyboard shortcuts: H collapses dock, Escape closes active modal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setSelectedRepo(null);
-        setSheetOpen(false);
+        if (anyModalOpen || chestOpen) {
+          closeAllModals(true);
+        }
       } else if (
         (e.key === 'h' || e.key === 'H') &&
-        !selectedRepo &&
-        !sheetOpen &&
+        !anyModalOpen &&
         document.activeElement?.tagName !== 'INPUT'
       ) {
         setDockCollapsed((prev) => !prev);
@@ -100,12 +163,19 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedRepo, sheetOpen]);
+  }, [anyModalOpen, chestOpen, closeAllModals]);
 
-  const handleSelectPreset = useCallback((preset: CameraPreset) => {
-    setCameraPreset(preset);
-    setPresetTrigger((n) => n + 1);
-  }, []);
+  const handleSelectPreset = useCallback(
+    (preset: CameraPreset) => {
+      clearPendingOpen();
+      setCameraPreset(preset);
+      setPresetTrigger((n) => n + 1);
+      if (preset !== 'chest') {
+        setChestOpen(false);
+      }
+    },
+    [clearPendingOpen]
+  );
 
   const handleToggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
@@ -115,19 +185,131 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     });
   }, []);
 
-  const handleSelectRepo = useCallback((repo: ProjectRepo, archetype: PieceArchetype) => {
-    setSheetOpen(false);
-    setHoverInfo(null);
-    setHeldPiece(null);
-    setSelectedRepo({ repo, archetype });
-  }, []);
+  const performDiceRoll = useCallback(
+    (dieOverride?: DieType) => {
+      const targetDie = dieOverride ?? selectedDie;
+      if (dieOverride) setSelectedDie(dieOverride);
+      const nextId = rollIdRef.current++;
+      const nextRoll = createRollResult(nextId, targetDie);
+      setCurrentRoll(nextRoll);
+      setRollHistory((prev) => [nextRoll, ...prev].slice(0, 12));
+      boardRef.current?.triggerDiceRoll();
+      dndAudio.playDiceRoll();
+    },
+    [selectedDie]
+  );
 
-  const handleOpenSheet = useCallback(() => {
-    setSelectedRepo(null);
-    setHoverInfo(null);
-    setHeldPiece(null);
-    setSheetOpen(true);
-  }, []);
+  const handleSelectRepo = useCallback(
+    (repo: ProjectRepo, archetype: PieceArchetype, origin: ScreenOrigin) => {
+      clearPendingOpen();
+      setSheetOpen(false);
+      setChestModalOpen(false);
+      setChestOpen(false);
+      setDiceOpen(false);
+      setHoverInfo(null);
+      setHeldPiece(null);
+      setSelectedRepo({ repo, archetype, origin });
+    },
+    [clearPendingOpen]
+  );
+
+  const handleStepRepo = useCallback(
+    (delta: number) => {
+      if (!selectedRepo || projects.length === 0) return;
+      const curIdx = projects.findIndex((p) => p.name === selectedRepo.repo.name);
+      const nextIdx = ((curIdx < 0 ? 0 : curIdx) + delta + projects.length) % projects.length;
+      const nextRepo = projects[nextIdx];
+      const nextArchetype = getArchetypeForRepo(nextRepo, nextIdx);
+      const origin = boardRef.current?.focusPiece(nextRepo.name) ?? defaultOrigin();
+      dndAudio.playInspect();
+      setSelectedRepo({ repo: nextRepo, archetype: nextArchetype, origin });
+    },
+    [selectedRepo, projects]
+  );
+
+  const handleOpenSheet = useCallback(
+    (origin?: ScreenOrigin, fromDock = false) => {
+      clearPendingOpen();
+      setSelectedRepo(null);
+      setChestModalOpen(false);
+      setChestOpen(false);
+      setDiceOpen(false);
+      setHoverInfo(null);
+      setHeldPiece(null);
+      setCameraPreset('sheet');
+      const resolvedOrigin = origin ?? boardRef.current?.getSheetOrigin() ?? defaultOrigin();
+      setSheetOrigin(resolvedOrigin);
+      if (fromDock) {
+        boardRef.current?.moveCameraTo('sheet');
+        openTimerRef.current = window.setTimeout(() => {
+          setSheetOrigin(boardRef.current?.getSheetOrigin() ?? resolvedOrigin);
+          setSheetOpen(true);
+        }, 160);
+      } else {
+        setSheetOpen(true);
+      }
+    },
+    [clearPendingOpen]
+  );
+
+  const handleOpenChest = useCallback(
+    (origin?: ScreenOrigin, fromDock = false) => {
+      clearPendingOpen();
+      setSelectedRepo(null);
+      setSheetOpen(false);
+      setDiceOpen(false);
+      setHoverInfo(null);
+      setHeldPiece(null);
+      setCameraPreset('chest');
+      setChestOpen(true);
+      dndAudio.playChestOpen();
+      const resolvedOrigin = origin ?? boardRef.current?.getChestOrigin() ?? defaultOrigin();
+      setChestOrigin(resolvedOrigin);
+      if (fromDock) {
+        boardRef.current?.moveCameraTo('chest');
+        openTimerRef.current = window.setTimeout(() => {
+          setChestOrigin(boardRef.current?.getChestOrigin() ?? resolvedOrigin);
+          setChestModalOpen(true);
+        }, 210);
+      } else {
+        setChestModalOpen(true);
+      }
+    },
+    [clearPendingOpen]
+  );
+
+  const handleOpenDice = useCallback(
+    (origin?: ScreenOrigin, fromDock = false) => {
+      clearPendingOpen();
+      setSelectedRepo(null);
+      setSheetOpen(false);
+      setChestModalOpen(false);
+      setChestOpen(false);
+      setHoverInfo(null);
+      setHeldPiece(null);
+      setCameraPreset('dice');
+      const resolvedOrigin = origin ?? boardRef.current?.getDiceOrigin() ?? defaultOrigin();
+      setDiceOrigin(resolvedOrigin);
+      performDiceRoll(selectedDie);
+      if (fromDock) {
+        boardRef.current?.moveCameraTo('dice');
+        openTimerRef.current = window.setTimeout(() => {
+          setDiceOrigin(boardRef.current?.getDiceOrigin() ?? resolvedOrigin);
+          setDiceOpen(true);
+        }, 210);
+      } else {
+        setDiceOpen(true);
+      }
+    },
+    [clearPendingOpen, performDiceRoll, selectedDie]
+  );
+
+  const selectedRepoIndex = selectedRepo
+    ? Math.max(
+        0,
+        projects.findIndex((p) => p.name === selectedRepo.repo.name)
+      )
+    : 0;
 
   // Clamp lifted overview card inside viewport edges
   const liftedCardStyle = (() => {
@@ -143,7 +325,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
   })();
 
   const hoverStyle = (() => {
-    if (!hoverInfo || heldPiece || selectedRepo || sheetOpen) return undefined;
+    if (!hoverInfo || heldPiece || anyModalOpen) return undefined;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const left = Math.min(Math.max(16, hoverInfo.screenX + 16), vw - 310);
     const top = Math.max(16, hoverInfo.screenY + 18);
@@ -158,11 +340,16 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       <DnDBoardCanvas
         projects={projects}
         profile={PROFILE}
+        certifications={CERTIFICATIONS}
+        chestOpen={chestOpen}
         cameraPreset={cameraPreset}
         presetTrigger={presetTrigger}
         resetLayoutTrigger={resetLayoutTrigger}
+        handleRef={boardRef}
         onSelectRepo={handleSelectRepo}
-        onOpenSheet={handleOpenSheet}
+        onOpenSheet={(origin) => handleOpenSheet(origin, false)}
+        onOpenChest={(origin) => handleOpenChest(origin, false)}
+        onOpenDice={(origin) => handleOpenDice(origin, false)}
         onHoldUpdate={setHeldPiece}
         onHoverUpdate={setHoverInfo}
         onContextLost={setContextLost}
@@ -192,21 +379,30 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
               Tabletop Scroll Paused
             </h2>
             <p className="dnd-pixel-body text-sm text-[#3c1e0a] mb-5">
-              Your browser paused the 3D scene. You can still inspect the character record or reload the tavern.
+              Your browser paused the 3D scene. You can still inspect the character record, badges, or reload the tavern.
             </p>
-            <button
-              type="button"
-              onClick={handleOpenSheet}
-              className="dnd-ink-btn dnd-pixel-text px-5 py-2 text-sm font-bold cursor-pointer whitespace-nowrap"
-            >
-              Open Character Sheet
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleOpenSheet(defaultOrigin(), false)}
+                className="dnd-ink-btn dnd-pixel-text px-4 py-2 text-sm font-bold cursor-pointer whitespace-nowrap"
+              >
+                Character Sheet
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenChest(defaultOrigin(), false)}
+                className="dnd-parch-btn dnd-pixel-text px-4 py-2 text-sm font-bold cursor-pointer whitespace-nowrap"
+              >
+                Badges Chest
+              </button>
+            </div>
           </PixelScroll>
         </div>
       )}
 
       {/* Quiet Parchment Hover Note-Slip */}
-      {hoverInfo && !heldPiece && !selectedRepo && !sheetOpen && (
+      {hoverInfo && !heldPiece && !anyModalOpen && (
         <div
           className="pointer-events-none fixed top-0 left-0 z-20 max-w-[320px]"
           style={hoverStyle}
@@ -226,7 +422,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       )}
 
       {/* Lifted Miniature Unrolled Field Scroll (shown while holding/dragging a piece) */}
-      {heldPiece && !selectedRepo && !sheetOpen && (
+      {heldPiece && !anyModalOpen && (
         <div
           className="pointer-events-none fixed top-0 left-0 z-30"
           style={liftedCardStyle}
@@ -282,14 +478,14 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         {!dockCollapsed && (
           <PixelScroll
             variant="horizontal"
-            style={{ padding: '22px 34px' }}
-            innerClassName="flex flex-wrap lg:flex-nowrap items-center justify-center gap-1.5"
+            style={{ padding: '20px 30px' }}
+            innerClassName="flex flex-wrap lg:flex-nowrap items-center justify-center gap-1"
           >
             <div className="flex items-center gap-1 pr-2 border-r-2 border-dashed border-[#8f4c1e]">
               {(
                 [
-                  { id: 'board', label: 'Board View' },
-                  { id: 'sheet', label: 'Stat Sheet' },
+                  { id: 'board', label: 'Board' },
+                  { id: 'sheet', label: 'Sheet' },
                   { id: 'overview', label: 'Overview' },
                 ] as Array<{ id: CameraPreset; label: string }>
               ).map((view) => (
@@ -297,8 +493,10 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
                   key={view.id}
                   type="button"
                   onClick={() => handleSelectPreset(view.id)}
-                  className={`dnd-pixel-text px-3 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                    cameraPreset === view.id ? 'dnd-tab-active' : 'dnd-tab-idle'
+                  className={`dnd-pixel-text px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    cameraPreset === view.id && !chestModalOpen && !diceOpen && !sheetOpen
+                      ? 'dnd-tab-active'
+                      : 'dnd-tab-idle'
                   }`}
                 >
                   {view.label}
@@ -308,20 +506,44 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
 
             <button
               type="button"
-              onClick={handleOpenSheet}
-              className="dnd-tab-idle dnd-pixel-text inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              onClick={() => handleOpenSheet(undefined, true)}
+              className={`dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                sheetOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
+              }`}
             >
-              <ScrollText className="w-3.5 h-3.5 text-[#7c1f1a]" />
-              <span>Character Sheet</span>
+              <ScrollText className={`w-3.5 h-3.5 ${sheetOpen ? 'text-[#f8da9c]' : 'text-[#7c1f1a]'}`} />
+              <span>Profile</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenChest(undefined, true)}
+              className={`dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                chestModalOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
+              }`}
+            >
+              <Package className={`w-3.5 h-3.5 ${chestModalOpen ? 'text-[#f8da9c]' : 'text-[#8f4c1e]'}`} />
+              <span>Badges</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenDice(undefined, true)}
+              className={`dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                diceOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
+              }`}
+            >
+              <Dices className={`w-3.5 h-3.5 ${diceOpen ? 'text-[#f8da9c]' : 'text-[#7c1f1a]'}`} />
+              <span>Dice</span>
             </button>
 
             <button
               type="button"
               onClick={() => setResetLayoutTrigger((n) => n + 1)}
-              className="dnd-tab-idle dnd-pixel-text inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="dnd-tab-idle dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#5e2d0e]" />
-              <span>Reset Board</span>
+              <span>Reset</span>
             </button>
 
             <button
@@ -338,321 +560,209 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
               )}
             </button>
 
-            <span className="hidden lg:inline-block pl-2 border-l-2 border-dashed border-[#8f4c1e] dnd-pixel-label text-[8px] text-[#5e2d0e] whitespace-nowrap">
+            <span className="hidden xl:inline-block pl-2 border-l-2 border-dashed border-[#8f4c1e] dnd-pixel-label text-[8px] text-[#5e2d0e] whitespace-nowrap">
               HOLD: LIFT · CLICK: INSPECT
             </span>
           </PixelScroll>
         )}
       </div>
 
-      {/* Full Repository Quest Dossier Scroll Modal */}
+      {/* Detailed Repository Preview Scroll Modal */}
       {selectedRepo && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#120b07]/78 p-7"
-          onClick={() => setSelectedRepo(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="repo-modal-title"
-        >
-          <PixelScroll
-            variant="vertical"
-            className="w-full max-w-xl max-h-[88vh]"
-            innerClassName="overflow-y-auto max-h-[calc(88vh-68px)] px-2 md:px-4 py-1 pr-2"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4 pb-4">
-              <div className="min-w-0">
-                <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-1.5">
-                  {ARCHETYPE_META[selectedRepo.archetype].label}
-                  {selectedRepo.repo.language ? ` · ${selectedRepo.repo.language}` : ''}
-                </p>
-                <h2
-                  id="repo-modal-title"
-                  className="dnd-pixel-text text-2xl md:text-3xl font-bold text-[#2c1507] break-words leading-tight"
-                >
-                  {selectedRepo.repo.name}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedRepo(null)}
-                className="dnd-wax-seal cursor-pointer shrink-0"
-                aria-label="Close repository scroll"
-              >
-                <svg width="12" height="12" viewBox="0 0 6 6" shapeRendering="crispEdges" aria-hidden="true">
-                  <rect x="0" y="0" width="2" height="2" fill="#f8da9c" />
-                  <rect x="4" y="0" width="2" height="2" fill="#f8da9c" />
-                  <rect x="2" y="2" width="2" height="2" fill="#f8da9c" />
-                  <rect x="0" y="4" width="2" height="2" fill="#f8da9c" />
-                  <rect x="4" y="4" width="2" height="2" fill="#f8da9c" />
-                </svg>
-              </button>
-            </div>
+        <RepoPreviewModal
+          repo={selectedRepo.repo}
+          archetype={selectedRepo.archetype}
+          origin={selectedRepo.origin}
+          repoIndex={selectedRepoIndex}
+          totalRepos={projects.length}
+          onPrev={() => handleStepRepo(-1)}
+          onNext={() => handleStepRepo(1)}
+          onClose={() => closeAllModals(true)}
+        />
+      )}
 
-            <div className="dnd-pixel-divider mb-5" aria-hidden="true" />
+      {/* Certifications & Badges Mini Treasure Chest Modal */}
+      {chestModalOpen && (
+        <CertChestModal
+          certifications={CERTIFICATIONS}
+          origin={chestOrigin}
+          onClose={() => closeAllModals(true)}
+        />
+      )}
 
-            <div className="space-y-5">
-              <p className="dnd-pixel-body text-[15px] leading-relaxed text-[#2c1507]">
-                {selectedRepo.repo.description ||
-                  'No chronicle description has been inscribed on GitHub yet.'}
-              </p>
-
-              <div className="dnd-pixel-rule" aria-hidden="true" />
-
-              {/* Ledger-Ruled Repository Metadata Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-4 py-1">
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Language</p>
-                  <p className="dnd-pixel-text text-sm font-bold text-[#2c1507]">
-                    {selectedRepo.repo.language || 'Not set'}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Inscribed</p>
-                  <p className="text-xs font-mono tabular-nums font-semibold text-[#2c1507]">
-                    {formatDate(selectedRepo.repo.created_at)}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Updated</p>
-                  <p className="text-xs font-mono tabular-nums font-semibold text-[#2c1507]">
-                    {formatDate(selectedRepo.repo.updated_at || selectedRepo.repo.created_at)}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Stars</p>
-                  <p className="text-xs font-mono tabular-nums font-bold text-[#2c1507] inline-flex items-center gap-1.5">
-                    <Star className="w-3.5 h-3.5 text-[#8f4c1e] fill-[#dc994b]" />
-                    {selectedRepo.repo.stars ?? 0}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Forks</p>
-                  <p className="text-xs font-mono tabular-nums font-bold text-[#2c1507] inline-flex items-center gap-1.5">
-                    <GitBranch className="w-3.5 h-3.5 text-[#7c1f1a]" />
-                    {selectedRepo.repo.forks ?? 0}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Size</p>
-                  <p className="text-xs font-mono tabular-nums font-semibold text-[#2c1507]">
-                    {formatSize(selectedRepo.repo.size_kb)}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Branch</p>
-                  <p className="text-xs font-mono font-semibold text-[#2c1507]">
-                    {selectedRepo.repo.default_branch || 'main'}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">License</p>
-                  <p className="text-xs font-mono font-semibold text-[#2c1507]">
-                    {selectedRepo.repo.license || 'None'}
-                  </p>
-                </div>
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">Issues</p>
-                  <p className="text-xs font-mono tabular-nums font-semibold text-[#2c1507]">
-                    {selectedRepo.repo.open_issues ?? 0}
-                  </p>
-                </div>
-              </div>
-
-              <div className="dnd-pixel-rule" aria-hidden="true" />
-
-              {selectedRepo.repo.topics && selectedRepo.repo.topics.length > 0 && (
-                <div>
-                  <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">
-                    Runes & Topics
-                  </p>
-                  <p className="dnd-pixel-body text-xs font-medium text-[#3c1e0a]">
-                    {selectedRepo.repo.topics.join(' · ')}
-                  </p>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <a
-                  href={selectedRepo.repo.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="dnd-ink-btn dnd-pixel-text inline-flex items-center gap-2 px-4 py-2 text-sm font-bold whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open on GitHub</span>
-                </a>
-                {selectedRepo.repo.homepage && (
-                  <a
-                    href={selectedRepo.repo.homepage}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="dnd-parch-btn dnd-pixel-text inline-flex items-center gap-2 px-4 py-2 text-sm font-bold whitespace-nowrap"
-                  >
-                    <Globe className="w-3.5 h-3.5 text-[#7c1f1a]" />
-                    <span>Live Site</span>
-                  </a>
-                )}
-              </div>
-            </div>
-          </PixelScroll>
-        </div>
+      {/* Tavern Dice Roller Modal */}
+      {diceOpen && (
+        <DiceRollerModal
+          selectedDie={selectedDie}
+          currentRoll={currentRoll}
+          history={rollHistory}
+          origin={diceOrigin}
+          onSelectDie={setSelectedDie}
+          onRoll={performDiceRoll}
+          onClose={() => closeAllModals(true)}
+        />
       )}
 
       {/* Full Character Record Scroll Modal */}
       {sheetOpen && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#120b07]/80 p-5 md:p-7"
-          onClick={() => setSheetOpen(false)}
+          className="dnd-backdrop-enter fixed inset-0 z-40 flex items-center justify-center bg-[#120b07]/80 p-5 md:p-7"
+          onClick={() => closeAllModals(true)}
           role="dialog"
           aria-modal="true"
           aria-labelledby="sheet-modal-title"
         >
-          <PixelScroll
-            variant="vertical"
-            className="w-full max-w-3xl max-h-[88vh]"
-            innerClassName="overflow-y-auto max-h-[calc(88vh-68px)] px-2 md:px-4 py-1 pr-2"
+          <div
+            className="dnd-scroll-enter w-full max-w-3xl max-h-[88vh]"
+            style={computeOriginOffset(sheetOrigin)}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-4 pb-4">
-              <div>
-                <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-1.5">
-                  CHARACTER RECORD · {PROFILE.availability}
-                </p>
-                <h2
-                  id="sheet-modal-title"
-                  className="dnd-pixel-text text-3xl md:text-4xl font-bold text-[#2c1507] leading-tight"
+            <PixelScroll
+              variant="vertical"
+              className="w-full max-h-[88vh]"
+              innerClassName="overflow-y-auto max-h-[calc(88vh-68px)] px-2 md:px-4 py-1 pr-2"
+            >
+              <div className="flex items-start justify-between gap-4 pb-4">
+                <div>
+                  <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-1.5">
+                    CHARACTER RECORD · {PROFILE.availability}
+                  </p>
+                  <h2
+                    id="sheet-modal-title"
+                    className="dnd-pixel-text text-3xl md:text-4xl font-bold text-[#2c1507] leading-tight"
+                  >
+                    {PROFILE.fullName}
+                  </h2>
+                  <p className="dnd-pixel-label text-[9px] text-[#5e2d0e] mt-1.5">
+                    {PROFILE.title} · {PROFILE.location}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => closeAllModals(true)}
+                  className="dnd-wax-seal cursor-pointer shrink-0"
+                  aria-label="Close character sheet scroll"
                 >
-                  {PROFILE.fullName}
-                </h2>
-                <p className="dnd-pixel-label text-[9px] text-[#5e2d0e] mt-1.5">
-                  {PROFILE.title} · {PROFILE.location}
-                </p>
+                  <svg width="12" height="12" viewBox="0 0 6 6" shapeRendering="crispEdges" aria-hidden="true">
+                    <rect x="0" y="0" width="2" height="2" fill="#f8da9c" />
+                    <rect x="4" y="0" width="2" height="2" fill="#f8da9c" />
+                    <rect x="2" y="2" width="2" height="2" fill="#f8da9c" />
+                    <rect x="0" y="4" width="2" height="2" fill="#f8da9c" />
+                    <rect x="4" y="4" width="2" height="2" fill="#f8da9c" />
+                  </svg>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setSheetOpen(false)}
-                className="dnd-wax-seal cursor-pointer shrink-0"
-                aria-label="Close character sheet scroll"
-              >
-                <svg width="12" height="12" viewBox="0 0 6 6" shapeRendering="crispEdges" aria-hidden="true">
-                  <rect x="0" y="0" width="2" height="2" fill="#f8da9c" />
-                  <rect x="4" y="0" width="2" height="2" fill="#f8da9c" />
-                  <rect x="2" y="2" width="2" height="2" fill="#f8da9c" />
-                  <rect x="0" y="4" width="2" height="2" fill="#f8da9c" />
-                  <rect x="4" y="4" width="2" height="2" fill="#f8da9c" />
-                </svg>
-              </button>
-            </div>
 
-            <div className="dnd-pixel-divider mb-6" aria-hidden="true" />
+              <div className="dnd-pixel-divider mb-6" aria-hidden="true" />
 
-            <div className="space-y-6">
-              {/* Bio & Focus */}
-              <div className="grid md:grid-cols-2 gap-6">
+              <div className="space-y-6">
+                {/* Bio & Focus */}
+                <div className="grid md:grid-cols-2 gap-6">
+                  <div>
+                    <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2 dnd-heading-underline pb-1">
+                      Background
+                    </h3>
+                    <p className="dnd-pixel-body text-[14px] leading-relaxed text-[#2c1507]">
+                      {PROFILE.bio}
+                    </p>
+                  </div>
+                  <div>
+                    <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2 dnd-heading-underline pb-1">
+                      Current Focus
+                    </h3>
+                    <p className="dnd-pixel-body text-[14px] leading-relaxed text-[#2c1507]">
+                      {PROFILE.focus}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Skills Ledger */}
                 <div>
-                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2 dnd-heading-underline pb-1">
-                    Background
+                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-3">
+                    Skills & Proficiencies
                   </h3>
-                  <p className="dnd-pixel-body text-[14px] leading-relaxed text-[#2c1507]">
-                    {PROFILE.bio}
-                  </p>
-                </div>
-                <div>
-                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2 dnd-heading-underline pb-1">
-                    Current Focus
-                  </h3>
-                  <p className="dnd-pixel-body text-[14px] leading-relaxed text-[#2c1507]">
-                    {PROFILE.focus}
-                  </p>
-                </div>
-              </div>
-
-              {/* Skills Ledger */}
-              <div>
-                <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-3">
-                  Skills & Proficiencies
-                </h3>
-                <div className="grid sm:grid-cols-3 gap-4 py-1">
-                  {PROFILE.skillGroups.map((group) => (
-                    <PixelScroll
-                      key={group.category}
-                      variant="card"
-                      shadow={false}
-                    >
-                      <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-2">
-                        {group.category}
-                      </p>
-                      <p className="dnd-pixel-body text-xs font-semibold leading-relaxed text-[#2c1507]">
-                        {group.items.join(' · ')}
-                      </p>
-                    </PixelScroll>
-                  ))}
-                </div>
-              </div>
-
-              <div className="dnd-pixel-rule" aria-hidden="true" />
-
-              {/* Education & Experience Chronicle */}
-              <div>
-                <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2">
-                  Chronicle & Experience
-                </h3>
-                <div className="divide-y-2 divide-dashed divide-[#8f4c1e]">
-                  {PROFILE.experience.map((item) => (
-                    <div
-                      key={item.role}
-                      className="py-3.5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2"
-                    >
-                      <div>
-                        <p className="dnd-pixel-text text-base font-bold text-[#2c1507]">
-                          {item.role}{' '}
-                          <span className="font-normal text-[#5e2d0e]">— {item.org}</span>
+                  <div className="grid sm:grid-cols-3 gap-4 py-1">
+                    {PROFILE.skillGroups.map((group) => (
+                      <PixelScroll
+                        key={group.category}
+                        variant="card"
+                        shadow={false}
+                      >
+                        <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-2">
+                          {group.category}
                         </p>
-                        <p className="dnd-pixel-body text-xs text-[#3c1e0a] mt-1 max-w-xl leading-relaxed">
-                          {item.summary}
-                        </p>
-                      </div>
-                      <span className="dnd-pixel-label text-[9px] tabular-nums text-[#7c1f1a] whitespace-nowrap shrink-0">
-                        {item.period}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="dnd-pixel-rule" aria-hidden="true" />
-
-              {/* Contact Links */}
-              <div>
-                <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-3">
-                  Send a Raven · Contact
-                </h3>
-                <div className="grid sm:grid-cols-3 gap-3.5">
-                  {PROFILE.contact.map((link) => (
-                    <a
-                      key={link.label}
-                      href={link.href}
-                      target={link.href.startsWith('http') ? '_blank' : undefined}
-                      rel={link.href.startsWith('http') ? 'noreferrer' : undefined}
-                      className="block transition-transform hover:-translate-y-0.5"
-                    >
-                      <PixelScroll variant="card" shadow={false}>
-                        <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">
-                          {link.label}
-                        </p>
-                        <p className="text-xs font-mono font-semibold text-[#2c1507] truncate">
-                          {link.value}
+                        <p className="dnd-pixel-body text-xs font-semibold leading-relaxed text-[#2c1507]">
+                          {group.items.join(' · ')}
                         </p>
                       </PixelScroll>
-                    </a>
-                  ))}
+                    ))}
+                  </div>
+                </div>
+
+                <div className="dnd-pixel-rule" aria-hidden="true" />
+
+                {/* Education & Experience Chronicle */}
+                <div>
+                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2">
+                    Chronicle & Experience
+                  </h3>
+                  <div className="divide-y-2 divide-dashed divide-[#8f4c1e]">
+                    {PROFILE.experience.map((item) => (
+                      <div
+                        key={item.role}
+                        className="py-3.5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2"
+                      >
+                        <div>
+                          <p className="dnd-pixel-text text-base font-bold text-[#2c1507]">
+                            {item.role}{' '}
+                            <span className="font-normal text-[#5e2d0e]">— {item.org}</span>
+                          </p>
+                          <p className="dnd-pixel-body text-xs text-[#3c1e0a] mt-1 max-w-xl leading-relaxed">
+                            {item.summary}
+                          </p>
+                        </div>
+                        <span className="dnd-pixel-label text-[9px] tabular-nums text-[#7c1f1a] whitespace-nowrap shrink-0">
+                          {item.period}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="dnd-pixel-rule" aria-hidden="true" />
+
+                {/* Contact Links */}
+                <div>
+                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-3">
+                    Send a Raven · Contact
+                  </h3>
+                  <div className="grid sm:grid-cols-3 gap-3.5">
+                    {PROFILE.contact.map((link) => (
+                      <a
+                        key={link.label}
+                        href={link.href}
+                        target={link.href.startsWith('http') ? '_blank' : undefined}
+                        rel={link.href.startsWith('http') ? 'noreferrer' : undefined}
+                        className="block transition-transform hover:-translate-y-0.5"
+                      >
+                        <PixelScroll variant="card" shadow={false}>
+                          <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">
+                            {link.label}
+                          </p>
+                          <p className="text-xs font-mono font-semibold text-[#2c1507] truncate">
+                            {link.value}
+                          </p>
+                        </PixelScroll>
+                      </a>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-          </PixelScroll>
+            </PixelScroll>
+          </div>
         </div>
       )}
     </div>
   );
 };
+

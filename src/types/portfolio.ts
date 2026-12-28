@@ -34,6 +34,11 @@ export interface VectorCoord {
   z: number;
 }
 
+export interface ScreenOrigin {
+  x: number;
+  y: number;
+}
+
 export interface ProfileLink {
   label: string;
   value: string;
@@ -67,4 +72,30 @@ export interface ProfileData {
   contact: ProfileLink[];
 }
 
-export type CameraPreset = 'board' | 'sheet' | 'overview';
+export type CameraPreset = 'board' | 'sheet' | 'chest' | 'dice' | 'overview';
+
+export type DieType = 'd4' | 'd6' | 'd8' | 'd10' | 'd12' | 'd20';
+
+export interface DiceRollResult {
+  id: number;
+  die: DieType;
+  value: number;
+  timestamp: string;
+  critical?: 'nat20' | 'nat1';
+}
+
+export type BadgeShape = 'shield' | 'star' | 'gem' | 'seal' | 'compass';
+
+export interface CertificationBadge {
+  id: string;
+  title: string;
+  issuer: string;
+  date: string;
+  status: 'verified' | 'in_progress' | 'planned';
+  shape: BadgeShape;
+  primaryColor: string;
+  accentColor: string;
+  summary: string;
+  skills: string[];
+  credentialUrl?: string | null;
+}
