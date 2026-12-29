@@ -175,51 +175,9 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
         expanded ? 'sm:w-[410px]' : 'sm:w-[320px]'
       }`}
     >
-      {/* Top Floating Search Bar Scroll Island */}
-      <form
-        onSubmit={handleSubmit}
-        className="relative z-10 w-full cursor-text"
-        onClick={() => openIsland(true)}
-      >
-        <PixelScroll
-          variant="horizontal"
-          style={{ padding: '16px 26px' }}
-          innerClassName="flex items-center gap-2"
-        >
-          <Search className="w-4 h-4 text-[#7c1f1a] shrink-0" aria-hidden="true" />
-          <label htmlFor="secretary-island-input" className="sr-only">
-            Ask Stephen's secretary a question
-          </label>
-          <input
-            id="secretary-island-input"
-            ref={inputRef}
-            type="text"
-            value={input}
-            maxLength={1000}
-            autoComplete="off"
-            placeholder="Ask about Stephen..."
-            onFocus={() => openIsland(false)}
-            onChange={(e) => {
-              setInput(e.target.value);
-              if (!expanded) openIsland(false);
-            }}
-            className="flex-1 min-w-0 bg-transparent text-[#241004] placeholder:text-[#7c4a21] dnd-pixel-text text-[14px] font-semibold focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            aria-label={expanded && !input.trim() ? 'Send question' : 'Open secretary and ask'}
-            onClick={(e) => e.stopPropagation()}
-            className="dnd-ink-btn inline-flex items-center justify-center w-7 h-7 shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            <Send className="w-3.5 h-3.5" />
-          </button>
-        </PixelScroll>
-      </form>
-
-      {/* Smooth Downward-Unfurling Vertical Scroll Drawer */}
+      {/* Smooth Downward-Unfurling Vertical Scroll Drawer (pushes the typing bar down as it unrolls!) */}
       <div
-        className="dnd-unfurl-shell w-full -mt-3 px-1.5 sm:px-2"
+        className="dnd-unfurl-shell w-full px-1.5 sm:px-2"
         data-open={expanded ? 'true' : 'false'}
         aria-hidden={!expanded}
       >
@@ -227,7 +185,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
           <PixelScroll
             variant="vertical"
             className="w-full"
-            style={{ padding: '28px 28px 24px' }}
+            style={{ padding: '24px 28px 26px' }}
             innerClassName="flex flex-col gap-2.5"
           >
             {/* Scroll Header Controls */}
@@ -338,6 +296,50 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
           </PixelScroll>
         </div>
       </div>
+
+      {/* Bottom Handle Search Bar (sits at top-right when closed, rides to the bottom as the scroll unrolls!) */}
+      <form
+        onSubmit={handleSubmit}
+        className={`relative z-10 w-full cursor-text transition-[margin] duration-[520ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          expanded ? '-mt-3' : 'mt-0'
+        }`}
+        onClick={() => openIsland(true)}
+      >
+        <PixelScroll
+          variant="horizontal"
+          style={{ padding: '16px 26px' }}
+          innerClassName="flex items-center gap-2"
+        >
+          <Search className="w-4 h-4 text-[#7c1f1a] shrink-0" aria-hidden="true" />
+          <label htmlFor="secretary-island-input" className="sr-only">
+            Ask Stephen's secretary a question
+          </label>
+          <input
+            id="secretary-island-input"
+            ref={inputRef}
+            type="text"
+            value={input}
+            maxLength={1000}
+            autoComplete="off"
+            placeholder="Ask about Stephen..."
+            onFocus={() => openIsland(false)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (!expanded) openIsland(false);
+            }}
+            className="flex-1 min-w-0 bg-transparent text-[#241004] placeholder:text-[#7c4a21] dnd-pixel-text text-[14px] font-semibold focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            aria-label={expanded && !input.trim() ? 'Send question' : 'Open secretary and ask'}
+            onClick={(e) => e.stopPropagation()}
+            className="dnd-ink-btn inline-flex items-center justify-center w-7 h-7 shrink-0 cursor-pointer disabled:opacity-60"
+          >
+            <Send className="w-3.5 h-3.5" />
+          </button>
+        </PixelScroll>
+      </form>
     </aside>
   );
 };
