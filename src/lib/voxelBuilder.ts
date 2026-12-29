@@ -3,6 +3,9 @@ import * as THREE from 'three';
 export type VoxelBucket = 'matte' | 'metal' | 'emissive';
 
 interface VoxelEntry {
+  x: number;
+  y: number;
+  z: number;
   r: number;
   g: number;
   b: number;
@@ -211,11 +214,10 @@ export interface VoxelBuildOptions {
 }
 
 export class VoxelGrid {
-  private map = new Map<string, VoxelEntry>();
-  private coords: Array<{ x: number; y: number; z: number; entry: VoxelEntry }> = [];
+  private map = new Map<number, VoxelEntry>();
 
-  private key(x: number, y: number, z: number): string {
-    return `${x},${y},${z}`;
+  private key(x: number, y: number, z: number): number {
+    return ((x + 256) & 511) | (((y + 256) & 511) << 9) | (((z + 256) & 511) << 18);
   }
 
   has(x: number, y: number, z: number): boolean {
@@ -245,27 +247,12 @@ export class VoxelGrid {
       g = THREE.MathUtils.clamp(g + j, 0.01, 1);
       b = THREE.MathUtils.clamp(b + j, 0.01, 1);
     }
-    const k = this.key(ix, iy, iz);
-    const entry: VoxelEntry = { r, g, b, bucket };
-    if (this.map.has(k)) {
-      const idx = this.coords.findIndex((c) => c.x === ix && c.y === iy && c.z === iz);
-      if (idx !== -1) this.coords[idx].entry = entry;
-    } else {
-      this.coords.push({ x: ix, y: iy, z: iz, entry });
-    }
-    this.map.set(k, entry);
+    this.map.set(this.key(ix, iy, iz), { x: ix, y: iy, z: iz, r, g, b, bucket });
     return this;
   }
 
   del(x: number, y: number, z: number): this {
-    const ix = Math.round(x);
-    const iy = Math.round(y);
-    const iz = Math.round(z);
-    const k = this.key(ix, iy, iz);
-    if (this.map.delete(k)) {
-      const idx = this.coords.findIndex((c) => c.x === ix && c.y === iy && c.z === iz);
-      if (idx !== -1) this.coords.splice(idx, 1);
-    }
+    this.map.delete(this.key(Math.round(x), Math.round(y), Math.round(z)));
     return this;
   }
 
@@ -438,8 +425,8 @@ export class VoxelGrid {
       return AO_CURVE[occ];
     };
 
-    for (let ci = 0; ci < this.coords.length; ci++) {
-      const { x, y, z, entry } = this.coords[ci];
+    for (const entry of this.map.values()) {
+      const { x, y, z } = entry;
       const out = buckets[entry.bucket];
 
       for (let fi = 0; fi < FACE_DEFS.length; fi++) {

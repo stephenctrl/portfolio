@@ -72,7 +72,7 @@ export interface ProfileData {
   contact: ProfileLink[];
 }
 
-export type CameraPreset = 'board' | 'sheet' | 'chest' | 'dice' | 'overview';
+export type CameraPreset = 'board' | 'sheet' | 'chest' | 'dice' | 'book';
 
 export type DieType = 'd4' | 'd6' | 'd8' | 'd10' | 'd12' | 'd20';
 

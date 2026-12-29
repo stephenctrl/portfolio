@@ -2,13 +2,20 @@ import * as THREE from 'three';
 import type { CertificationBadge, ProfileData, VectorCoord } from '../types/portfolio';
 import {
   createBannerTexture,
-  createDetailedCharacterSheetTexture,
   createDetailedWoodTexture,
   createMicroSurfaceTexture,
   createNightWindowTexture,
   createTavernFloorTexture,
   createTavernWallTexture,
 } from './textures';
+import {
+  buildInteractiveCvBook,
+  type InteractiveCvBook,
+} from './cvBook3D';
+import {
+  createScrollableSheetController,
+  type ScrollableSheetController,
+} from './scrollableSheet';
 import { buildVoxelHeightfield, VoxelGrid } from './voxelBuilder';
 
 export interface MapMetrics {
@@ -23,6 +30,8 @@ export interface MapMetrics {
   chestZ: number;
   diceX: number;
   diceZ: number;
+  bookX: number;
+  bookZ: number;
   tableW: number;
   tableD: number;
 }
@@ -38,6 +47,8 @@ export interface DiceActor {
 export interface TabletopWorld {
   root: THREE.Group;
   metrics: MapMetrics;
+  sheetFront: THREE.Mesh;
+  sheetController: ScrollableSheetController;
   sheetHitBox: THREE.Mesh;
   sheetHighlight: THREE.Mesh;
   chestHitBox: THREE.Mesh;
@@ -45,6 +56,7 @@ export interface TabletopWorld {
   chestLidPivot: THREE.Group;
   chestBadgesGroup: THREE.Group;
   chestGlowLight: THREE.PointLight;
+  cvBook: InteractiveCvBook;
   diceActors: DiceActor[];
   diceHitBox: THREE.Mesh;
   diceHighlight: THREE.Mesh;
@@ -70,6 +82,8 @@ export function computeMapMetrics(repoCount: number): MapMetrics {
   const chestZ = centerZ + depth / 2 - 0.35;
   const diceX = centerX + width / 2 + 1.55;
   const diceZ = centerZ + 2.85;
+  const bookX = centerX + width / 2 + 2.15;
+  const bookZ = centerZ - 1.75;
   const tableW = Math.max(23.5, width + 13.5);
   const tableD = Math.max(13.5, depth + 5.6);
   return {
@@ -84,6 +98,8 @@ export function computeMapMetrics(repoCount: number): MapMetrics {
     chestZ,
     diceX,
     diceZ,
+    bookX,
+    bookZ,
     tableW,
     tableD,
   };
@@ -219,7 +235,8 @@ function makeTerrainFunctions(metrics: MapMetrics) {
 export function buildTabletopWorld(
   profile: ProfileData,
   certifications: CertificationBadge[],
-  repoCount: number
+  repoCount: number,
+  maxAnisotropy = 4
 ): TabletopWorld {
   const root = new THREE.Group();
   const metrics = computeMapMetrics(repoCount);
@@ -350,16 +367,29 @@ export function buildTabletopWorld(
   );
   root.add(dropBeam);
 
-  // 7. Fixed Angled Voxel Character Stat Sheet Easel (ZERO stand piercing!)
-  const { sheetHitBox, sheetHighlight } = buildStatSheetEasel(
+  // 7. Fixed Angled Voxel Character Stat Sheet Easel with live scrollable 3D CanvasTexture!
+  const { sheetFront, sheetController, sheetHitBox, sheetHighlight } = buildStatSheetEasel(
     root,
     profile,
     sheetX,
-    sheetZ
+    sheetZ,
+    maxAnisotropy
   );
 
-  // 8. Pure-Voxel Static Tabletop Props (candle, tome, tankard) + interactive dice!
+  // 8. Pure-Voxel Static Tabletop Props (candle, tankard) + interactive dice!
   const { diceActors, diceHitBox, diceHighlight } = buildVoxelTableProps(root, metrics);
+
+  // 8b. Interactive 3D Leather-Bound Portfolio & CV Book on the right tabletop!
+  const cvBook = buildInteractiveCvBook(
+    root,
+    profile,
+    [],
+    certifications,
+    metrics.bookX,
+    metrics.bookZ,
+    -0.34,
+    maxAnisotropy
+  );
 
   // 9. Articulated Mini Voxel Treasure Chest containing 3D Certification Badges!
   const {
@@ -373,6 +403,8 @@ export function buildTabletopWorld(
   return {
     root,
     metrics,
+    sheetFront,
+    sheetController,
     sheetHitBox,
     sheetHighlight,
     chestHitBox,
@@ -380,6 +412,7 @@ export function buildTabletopWorld(
     chestLidPivot,
     chestBadgesGroup,
     chestGlowLight,
+    cvBook,
     diceActors,
     diceHitBox,
     diceHighlight,
@@ -599,7 +632,7 @@ function buildTavernEnvironment(root: THREE.Group, metrics: MapMetrics) {
     root.add(cloth, rod);
   }
 
-  // Hanging Voxel Iron Tavern Lanterns flanking the game table (static warm glow)
+  // Hanging Voxel Iron Tavern Lanterns flanking the game table (emissive glow without extra PointLight shader cost!)
   const lanternPositions: Array<[number, number, number]> = [
     [roomX - tableW * 0.42, 7.2, -2.5],
     [roomX + tableW * 0.42, 7.2, -2.5],
@@ -608,9 +641,6 @@ function buildTavernEnvironment(root: THREE.Group, metrics: MapMetrics) {
     const l = buildVoxelHangingLantern();
     l.position.set(lx, ly, lz);
     root.add(l);
-    const pl = new THREE.PointLight(0xffb860, 26, 28, 1.4);
-    pl.position.set(lx, ly - 0.8, lz);
-    root.add(pl);
   }
 
   // Oak Tavern Barrels & Stools around the perimeter for cozy depth
@@ -937,7 +967,7 @@ function buildVoxelStandingStones(
   return g;
 }
 
-// Pure-voxel stepped pine trees scattered across the highlands (NO smooth cones!)
+// Pure-voxel stepped pine trees instanced into ONE single draw call (56x fewer draw calls!)
 function buildVoxelPineForest(
   root: THREE.Group,
   metrics: MapMetrics,
@@ -949,9 +979,8 @@ function buildVoxelPineForest(
   const pine2 = 0x3b5c36;
   const pineTop = 0x4d7343;
 
-  // Build ONE crisp reusable voxel pine prototype and stamp via cloned groups (low draw overhead? Even better: merge positions via one shared group geometry!)
-  let placed = 0;
-  for (let i = 0; i < 150 && placed < 56; i++) {
+  const placements: Array<{ x: number; y: number; z: number; scale: number; rotY: number }> = [];
+  for (let i = 0; i < 150 && placements.length < 56; i++) {
     const r1 = Math.sin(i * 127.1 + 1.3) * 43758.5453;
     const r2 = Math.sin(i * 311.7 + 4.9) * 43758.5453;
     const nx = (r1 - Math.floor(r1) - 0.5) * 0.84;
@@ -969,21 +998,40 @@ function buildVoxelPineForest(
     const x = centerX + nx * width;
     const z = centerZ + nz * depth;
     const y = getH(x, z);
-
-    const vg = new VoxelGrid();
-    vg.fillBox(0, 0, 0, 0, 2, 0, trunk, 'matte');
-    vg.fillBox(-2, 2, -2, 2, 2, 2, pine1, 'matte', 0.05);
-    vg.fillBox(-1, 3, -1, 1, 4, 1, pine2, 'matte', 0.05);
-    vg.fillBox(-1, 5, -1, 1, 5, 1, pine1, 'matte', 0.05);
-    vg.set(0, 6, 0, pineTop, 'matte');
-    vg.set(0, 7, 0, pineTop, 'matte');
-
     const vs = 0.068 + ((i * 23) % 5) * 0.011;
-    const tree = vg.buildGroup({ voxelSize: vs, castShadow: false, receiveShadow: true });
-    tree.position.set(x, y - 0.01, z);
-    root.add(tree);
-    placed++;
+    placements.push({ x, y: y - 0.01, z, scale: vs / 0.085, rotY: ((i * 17) % 4) * (Math.PI / 2) });
   }
+
+  if (placements.length === 0) return;
+
+  const vg = new VoxelGrid();
+  vg.fillBox(0, 0, 0, 0, 2, 0, trunk, 'matte');
+  vg.fillBox(-2, 2, -2, 2, 2, 2, pine1, 'matte', 0.05);
+  vg.fillBox(-1, 3, -1, 1, 4, 1, pine2, 'matte', 0.05);
+  vg.fillBox(-1, 5, -1, 1, 5, 1, pine1, 'matte', 0.05);
+  vg.set(0, 6, 0, pineTop, 'matte');
+  vg.set(0, 7, 0, pineTop, 'matte');
+
+  const protoGroup = vg.buildGroup({ voxelSize: 0.085, castShadow: false, receiveShadow: true });
+  const protoMesh = protoGroup.children[0] as THREE.Mesh | undefined;
+  if (!protoMesh) return;
+
+  const inst = new THREE.InstancedMesh(protoMesh.geometry, protoMesh.material, placements.length);
+  inst.userData.sharedMaterial = true;
+  inst.receiveShadow = true;
+  inst.castShadow = false;
+
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < placements.length; i++) {
+    const p = placements[i];
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(0, p.rotY, 0);
+    dummy.scale.set(p.scale, p.scale * (0.94 + (i % 3) * 0.06), p.scale);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  root.add(inst);
 }
 
 // Square pixelated holographic landing reticle
@@ -1034,8 +1082,14 @@ function buildStatSheetEasel(
   root: THREE.Group,
   profile: ProfileData,
   posX: number,
-  posZ: number
-): { sheetHitBox: THREE.Mesh; sheetHighlight: THREE.Mesh } {
+  posZ: number,
+  maxAnisotropy: number
+): {
+  sheetFront: THREE.Mesh;
+  sheetController: ScrollableSheetController;
+  sheetHitBox: THREE.Mesh;
+  sheetHighlight: THREE.Mesh;
+} {
   const walnutMat = new THREE.MeshStandardMaterial({
     map: createMicroSurfaceTexture('#342318', 16, 21),
     roughness: 0.82,
@@ -1082,26 +1136,52 @@ function buildStatSheetEasel(
   lip.castShadow = true;
   tilt.add(lip);
 
-  // Offset under-page stack
+  // Offset under-page stack (aged parchment tone so it doesn't flash bright behind top sheet)
   const underPage = new THREE.Mesh(
     new THREE.BoxGeometry(3.96, 5.1, 0.025),
-    new THREE.MeshStandardMaterial({ color: 0xc2ab7d, roughness: 0.94 })
+    new THREE.MeshStandardMaterial({ color: 0x9c7b4d, roughness: 0.96, metalness: 0.0 })
   );
-  underPage.position.set(0.05, boardH / 2 + 0.08, 0.012);
-  underPage.rotation.z = -0.015;
+  underPage.position.set(0.04, boardH / 2 + 0.08, 0.012);
+  underPage.rotation.z = -0.012;
   tilt.add(underPage);
 
-  // Crisp pixel-art parchment front face (local z: +0.032, completely unobstructed!)
-  const sheetTex = createDetailedCharacterSheetTexture(profile);
+  // High-res GPU-native UV-scrolling 3D parchment front face (ZERO uploads during scroll!)
+  const sheetController = createScrollableSheetController(profile, maxAnisotropy);
   const sheetFront = new THREE.Mesh(
     new THREE.PlaneGeometry(3.92, 5.12),
-    new THREE.MeshStandardMaterial({ map: sheetTex, roughness: 0.9, metalness: 0.02 })
+    new THREE.MeshStandardMaterial({
+      map: sheetController.contentTexture,
+      color: 0xf4ead6,
+      roughness: 0.97,
+      metalness: 0.0,
+    })
   );
   sheetFront.position.set(0, boardH / 2 + 0.08, 0.032);
   sheetFront.receiveShadow = true;
   tilt.add(sheetFront);
 
-  // Blocky brass clip bar & pixel-art wax seal
+  // Static toasted outer frame + feathered parchment clip bands pinned over scrolling ink
+  const sheetFrame = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.92, 5.12),
+    new THREE.MeshStandardMaterial({
+      map: sheetController.frameTexture,
+      color: 0xf4ead6,
+      roughness: 0.97,
+      metalness: 0.0,
+      transparent: true,
+      depthWrite: false,
+    })
+  );
+  sheetFrame.position.set(0, boardH / 2 + 0.08, 0.035);
+  sheetFrame.receiveShadow = true;
+  sheetFrame.renderOrder = 2;
+  tilt.add(sheetFrame);
+
+  // Zero-upload 3D scrollbar, bottom scroll cue, and hovered card highlight
+  sheetController.overlayGroup.position.set(0, boardH / 2 + 0.08, 0.032);
+  tilt.add(sheetController.overlayGroup);
+
+  // Blocky brass clip bar & pixel-art wax seal tucked cleanly into the bottom-right corner margin
   const clip = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.24, 0.14), brassMat);
   clip.position.set(0, boardH - 0.04, 0.045);
   clip.castShadow = true;
@@ -1111,8 +1191,8 @@ function buildStatSheetEasel(
   sealVg.fillBox(-2, -1, 0, 2, 1, 0, 0x8a1c1c, 'matte');
   sealVg.fillBox(-1, -2, 0, 1, 2, 0, 0x731616, 'matte');
   sealVg.set(0, 0, 0, 0xc23838, 'matte');
-  const seal = sealVg.buildGroup({ voxelSize: 0.08, castShadow: false, receiveShadow: false });
-  seal.position.set(1.66, 0.56, 0.04);
+  const seal = sealVg.buildGroup({ voxelSize: 0.068, castShadow: false, receiveShadow: false });
+  seal.position.set(1.78, 0.42, 0.04);
   tilt.add(seal);
 
   // Subtle hover highlight frame behind backing
@@ -1164,7 +1244,7 @@ function buildStatSheetEasel(
   }
 
   root.add(group);
-  return { sheetHitBox, sheetHighlight };
+  return { sheetFront, sheetController, sheetHitBox, sheetHighlight };
 }
 
 // Pure-voxel static tabletop props (candle, tome, tankard) + interactive tumbling dice!
@@ -1210,21 +1290,7 @@ function buildVoxelTableProps(
   candle.add(steadyGlow);
   root.add(candle);
 
-  // 2. PURE-VOXEL LEATHER-BOUND DUNGEON MASTER TOME
-  const tv = new VoxelGrid();
-  tv.fillBox(-6, 0, -8, 6, 0, 8, 0x471e1b, 'matte', 0.04);
-  tv.fillBox(-5, 1, -7, 5, 3, 7, 0xe0cea6, 'matte', 0.04);
-  tv.fillBox(-6, 1, -8, -6, 3, 8, 0x3b1815, 'matte', 0.04);
-  tv.fillBox(-6, 4, -8, 6, 4, 8, 0x4f211e, 'matte', 0.04);
-  tv.fillBox(5, 4, -8, 6, 4, -7, brass, 'metal');
-  tv.fillBox(5, 4, 7, 6, 4, 8, brass, 'metal');
-  tv.fillBox(-1, 4, -2, 1, 4, 2, brass, 'metal');
-  tv.fillBox(-2, 4, -1, 2, 4, 1, brass, 'metal');
-  tv.fillBox(6, 1, -1, 6, 3, 1, brass, 'metal');
-  const tome = tv.buildGroup({ voxelSize: 0.16, castShadow: true, receiveShadow: true });
-  tome.position.set(rightEdge + 2.15, 0, centerZ - 1.75);
-  tome.rotation.y = -0.34;
-  root.add(tome);
+  // (Leather-bound CV Portfolio Book is now mounted separately as an interactive 3D object!)
 
   // 3. INTERACTIVE PURE-VOXEL DICE TRAY + TUMBLING POLYHEDRAL DICE
   const trayGroup = new THREE.Group();

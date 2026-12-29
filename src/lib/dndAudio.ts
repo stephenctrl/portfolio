@@ -178,6 +178,59 @@ class DndAudioEngine {
       osc.stop(t + 0.055);
     });
   }
+
+  playBookOpen(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Soft heavy leather thud + rustle
+    const body = ctx.createOscillator();
+    const bg = ctx.createGain();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(140, now);
+    body.frequency.exponentialRampToValueAtTime(58, now + 0.14);
+    bg.gain.setValueAtTime(0.09, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    body.connect(bg);
+    bg.connect(ctx.destination);
+    body.start(now);
+    body.stop(now + 0.17);
+
+    this.playPageFlip();
+  }
+
+  playPageFlip(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const duration = 0.16;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(2400, now + duration);
+    filter.Q.setValueAtTime(0.95, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.065, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+  }
 }
 
 export const dndAudio = new DndAudioEngine();

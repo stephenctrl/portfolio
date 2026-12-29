@@ -17,6 +17,12 @@ import {
   type TabletopWorld,
 } from '../lib/tabletopProps';
 import { createDetailedContactShadowTexture } from '../lib/textures';
+import {
+  BOOK_OPEN_SPAN_H,
+  BOOK_OPEN_SPAN_W,
+  BOOK_PAGE_H,
+  BOOK_PAGE_W,
+} from '../lib/cvBook3D';
 import { dndAudio } from '../lib/dndAudio';
 
 export interface HeldPieceInfo {
@@ -27,10 +33,19 @@ export interface HeldPieceInfo {
 }
 
 export interface HoverInfo {
-  kind: 'piece' | 'sheet' | 'chest' | 'dice';
+  kind: 'piece' | 'sheet' | 'chest' | 'dice' | 'book';
   label: string;
   screenX: number;
   screenY: number;
+}
+
+export interface BookStatusInfo {
+  open: boolean;
+  pageStart: number;
+  pageEnd: number;
+  totalPages: number;
+  canPrev: boolean;
+  canNext: boolean;
 }
 
 export interface BoardCanvasHandle {
@@ -39,6 +54,9 @@ export interface BoardCanvasHandle {
   getSheetOrigin: () => ScreenOrigin;
   getChestOrigin: () => ScreenOrigin;
   getDiceOrigin: () => ScreenOrigin;
+  scrollSheetBy: (deltaPx: number) => void;
+  bookNextPage: () => void;
+  bookPrevPage: () => void;
   triggerDiceRoll: () => void;
   resetPieces: () => void;
 }
@@ -48,12 +66,19 @@ interface DnDBoardCanvasProps {
   profile: ProfileData;
   certifications: CertificationBadge[];
   chestOpen: boolean;
+  sheetLocked: boolean;
+  bookOpen: boolean;
   cameraPreset: CameraPreset;
   presetTrigger: number;
   resetLayoutTrigger: number;
   handleRef?: React.MutableRefObject<BoardCanvasHandle | null>;
   onSelectRepo: (repo: ProjectRepo, archetype: PieceArchetype, origin: ScreenOrigin) => void;
   onOpenSheet: (origin: ScreenOrigin) => void;
+  onExitSheet: () => void;
+  onOpenBook: () => void;
+  onExitBook: () => void;
+  onBookStatus: (status: BookStatusInfo) => void;
+  onDownloadCv: () => void;
   onOpenChest: (origin: ScreenOrigin) => void;
   onOpenDice: (origin: ScreenOrigin) => void;
   onHoldUpdate: (info: HeldPieceInfo | null) => void;
@@ -98,6 +123,22 @@ const _ndc = new THREE.Vector2();
 const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.8);
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
+const _camStartPos = new THREE.Vector3();
+const _camStartTarget = new THREE.Vector3();
+const _sheetNormal = new THREE.Vector3();
+const _sheetQuat = new THREE.Quaternion();
+const _sheetCenter = new THREE.Vector3();
+const _camFwd = new THREE.Vector3();
+const _camBack = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _camUp = new THREE.Vector3();
+const _camDown = new THREE.Vector3();
+const _bookBasis = new THREE.Matrix4();
+const _bookReadingPos = new THREE.Vector3();
+const _bookReadingQuat = new THREE.Quaternion();
+const SHEET_PLANE_W = 3.92;
+const SHEET_PLANE_H = 5.12;
+const SHEET_GLIDE_MS = 420;
 
 interface PieceRuntime {
   repo: ProjectRepo;
@@ -137,12 +178,19 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   profile,
   certifications,
   chestOpen,
+  sheetLocked,
+  bookOpen,
   cameraPreset,
   presetTrigger,
   resetLayoutTrigger,
   handleRef,
   onSelectRepo,
   onOpenSheet,
+  onExitSheet,
+  onOpenBook,
+  onExitBook,
+  onBookStatus,
+  onDownloadCv,
   onOpenChest,
   onOpenDice,
   onHoldUpdate,
@@ -153,6 +201,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   const callbacksRef = useRef({
     onSelectRepo,
     onOpenSheet,
+    onExitSheet,
+    onOpenBook,
+    onExitBook,
+    onBookStatus,
+    onDownloadCv,
     onOpenChest,
     onOpenDice,
     onHoldUpdate,
@@ -162,6 +215,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   callbacksRef.current = {
     onSelectRepo,
     onOpenSheet,
+    onExitSheet,
+    onOpenBook,
+    onExitBook,
+    onBookStatus,
+    onDownloadCv,
     onOpenChest,
     onOpenDice,
     onHoldUpdate,
@@ -170,11 +228,17 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   };
   const chestOpenRef = useRef(chestOpen);
   chestOpenRef.current = chestOpen;
+  const sheetLockedRef = useRef(sheetLocked);
+  sheetLockedRef.current = sheetLocked;
+  const bookOpenRef = useRef(bookOpen);
+  bookOpenRef.current = bookOpen;
   const certificationsRef = useRef(certifications);
   certificationsRef.current = certifications;
 
   const apiRef = useRef<(BoardCanvasHandle & {
     setChestOpen: (open: boolean) => void;
+    setSheetLocked: (locked: boolean) => void;
+    setBookOpen: (open: boolean) => void;
     rebuildForProjects: (next: ProjectRepo[]) => void;
   }) | null>(null);
   const initialProjectsRef = useRef(projects);
@@ -203,10 +267,14 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const maxDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    renderer.setPixelRatio(maxDpr);
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Only re-render shadow map when pieces, dice, or chest actually move (huge FPS win!)
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -219,14 +287,14 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Balanced warm-amber + cool-holographic studio lighting rig (all static)
-    scene.add(new THREE.HemisphereLight(0x9fb8cc, 0x4d301d, 0.92));
+    // Balanced warm-amber + cool-holographic studio lighting rig (fewer lights = fast fragments!)
+    scene.add(new THREE.HemisphereLight(0xb2c4d4, 0x5c3a22, 1.18));
 
-    const keyLight = new THREE.DirectionalLight(0xffe1b5, 2.35);
+    const keyLight = new THREE.DirectionalLight(0xffe1b5, 2.45);
     keyLight.position.set(7, 15, 11);
     keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.mapSize.width = 1024;
+    keyLight.shadow.mapSize.height = 1024;
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 48;
     const d = 17;
@@ -234,17 +302,17 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
     keyLight.shadow.camera.bottom = -d;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.025;
+    keyLight.shadow.bias = -0.0008;
+    keyLight.shadow.normalBias = 0.03;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x5ac4dc, 0.78);
+    const rimLight = new THREE.DirectionalLight(0x5ac4dc, 0.72);
     rimLight.position.set(-12, 9, -10);
     scene.add(rimLight);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.07;
+    controls.dampingFactor = 0.09;
     controls.minDistance = 4.2;
     controls.maxDistance = 18.5;
     controls.maxPolarAngle = Math.PI / 2.08;
@@ -256,21 +324,173 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
+    const sheetUvRaycaster = new THREE.Raycaster();
 
+    const maxAniso = isSoftwareGl ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy());
     let world: TabletopWorld = buildTabletopWorld(
       profile,
       certificationsRef.current,
-      projects.length
+      projects.length,
+      maxAniso
     );
+    world.cvBook.rebuildContent(projects, certificationsRef.current);
+    world.chestGlowLight.visible = chestOpenRef.current;
     scene.add(world.root);
+
+    function getSheetCameraPose() {
+      world.root.updateMatrixWorld(true);
+      world.sheetFront.getWorldPosition(_sheetCenter);
+      world.sheetFront.getWorldQuaternion(_sheetQuat);
+      _sheetNormal.set(0, 0, 1).applyQuaternion(_sheetQuat).normalize();
+      const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+      const tanHalfV = Math.tan(vFovRad / 2);
+      const distForH = (SHEET_PLANE_H / 2) / (tanHalfV * 0.84);
+      const widthRatio = camera.aspect < 0.9 ? 0.8 : 0.86;
+      const distForW = (SHEET_PLANE_W / 2) / (tanHalfV * Math.max(camera.aspect, 0.4) * widthRatio);
+      const dist = THREE.MathUtils.clamp(Math.max(distForH, distForW), 4.6, 17.5);
+      return {
+        pos: [
+          _sheetCenter.x + _sheetNormal.x * dist,
+          _sheetCenter.y + _sheetNormal.y * dist,
+          _sheetCenter.z + _sheetNormal.z * dist,
+        ] as [number, number, number],
+        target: [_sheetCenter.x, _sheetCenter.y, _sheetCenter.z] as [number, number, number],
+      };
+    }
+
+    function openSheetLink(href: string) {
+      if (href.startsWith('mailto:')) {
+        window.location.href = href;
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    function computeBookReadingPose() {
+      camera.updateMatrixWorld(true);
+      camera.getWorldDirection(_camFwd).normalize();
+      _camBack.copy(_camFwd).negate();
+      _camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      _camUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+      _camDown.copy(_camUp).negate();
+
+      const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+      const tanHalfV = Math.tan(vFovRad / 2);
+      const isPortrait = camera.aspect < 0.85;
+      const fitW = isPortrait ? BOOK_PAGE_W + 0.42 : BOOK_OPEN_SPAN_W;
+      const fitH = isPortrait ? BOOK_PAGE_H + 0.36 : BOOK_OPEN_SPAN_H;
+      const hRatio = isPortrait ? 0.70 : 0.78;
+      const wRatio = isPortrait ? 0.86 : 0.84;
+      const distForH = (fitH / 2) / (tanHalfV * hRatio);
+      const distForW = (fitW / 2) / (tanHalfV * Math.max(camera.aspect, 0.35) * wRatio);
+      const dist = THREE.MathUtils.clamp(Math.max(distForH, distForW), 2.8, 12.0);
+
+      // Shift slightly upward in portrait so book sits cleanly between top button & bottom controls
+      const upOffset = isPortrait ? 0.04 : 0.02;
+      _bookReadingPos
+        .copy(camera.position)
+        .addScaledVector(_camFwd, dist)
+        .addScaledVector(_camUp, upOffset);
+
+      _bookBasis.makeBasis(_camRight, _camBack, _camDown);
+      _bookReadingQuat.setFromRotationMatrix(_bookBasis);
+      return {
+        pos: _bookReadingPos,
+        quat: _bookReadingQuat,
+        scale: 1,
+        isPortrait,
+      };
+    }
+
+    function emitBookStatus() {
+      const totalPages = world.cvBook.getPageCount();
+      const spreadIdx = world.cvBook.getSpreadIndex();
+      const spreadCount = world.cvBook.getSpreadCount();
+      const focus = world.cvBook.getMobilePageFocus();
+      if (focus === 'left') {
+        const p = spreadIdx * 2 + 1;
+        callbacksRef.current.onBookStatus({
+          open: bookOpenRef.current,
+          pageStart: p,
+          pageEnd: p,
+          totalPages,
+          canPrev: spreadIdx > 0,
+          canNext: true,
+        });
+      } else if (focus === 'right') {
+        const p = Math.min(totalPages, spreadIdx * 2 + 2);
+        callbacksRef.current.onBookStatus({
+          open: bookOpenRef.current,
+          pageStart: p,
+          pageEnd: p,
+          totalPages,
+          canPrev: true,
+          canNext: spreadIdx < spreadCount - 1,
+        });
+      } else {
+        const p1 = spreadIdx * 2 + 1;
+        const p2 = Math.min(totalPages, p1 + 1);
+        callbacksRef.current.onBookStatus({
+          open: bookOpenRef.current,
+          pageStart: p1,
+          pageEnd: p2,
+          totalPages,
+          canPrev: spreadIdx > 0,
+          canNext: spreadIdx < spreadCount - 1,
+        });
+      }
+    }
+
+    function stepBookForward() {
+      if (!bookOpenRef.current || world.cvBook.isFlipping()) return;
+      const focus = world.cvBook.getMobilePageFocus();
+      if (focus === 'left') {
+        world.cvBook.setMobilePageFocus('right');
+        dndAudio.playPageFlip();
+        emitBookStatus();
+        requestRender();
+        return;
+      }
+      if (world.cvBook.flipNext()) {
+        if (focus === 'right') {
+          world.cvBook.setMobilePageFocus('left');
+        }
+        dndAudio.playPageFlip();
+        emitBookStatus();
+        requestRender();
+      }
+    }
+
+    function stepBookBackward() {
+      if (!bookOpenRef.current || world.cvBook.isFlipping()) return;
+      const focus = world.cvBook.getMobilePageFocus();
+      if (focus === 'right') {
+        world.cvBook.setMobilePageFocus('left');
+        dndAudio.playPageFlip();
+        emitBookStatus();
+        requestRender();
+        return;
+      }
+      if (world.cvBook.flipPrev()) {
+        if (focus === 'left') {
+          world.cvBook.setMobilePageFocus('right');
+        }
+        dndAudio.playPageFlip();
+        emitBookStatus();
+        requestRender();
+      }
+    }
 
     function getPresetCoords(preset: CameraPreset) {
       const m = world.metrics;
       if (preset === 'sheet') {
-        return {
-          pos: [m.sheetX + 1.8, 5.2, m.sheetZ + 5.9] as [number, number, number],
-          target: [m.sheetX + 0.1, 2.55, m.sheetZ + 0.1] as [number, number, number],
-        };
+        return getSheetCameraPose();
       }
       if (preset === 'chest') {
         return {
@@ -284,13 +504,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
           target: [m.diceX - 0.1, 0.38, m.diceZ] as [number, number, number],
         };
       }
-      if (preset === 'overview') {
-        return {
-          pos: [m.centerX * 0.4, 10.6 + m.scale * 1.8, 7.6 + m.scale * 1.4] as [number, number, number],
-          target: [m.centerX * 0.35, 0.5, m.centerZ] as [number, number, number],
-        };
-      }
-      // Default hero board view framing 3D stat sheet, mini chest, voxel relief map, dice & tavern!
+      // Default hero board view framing 3D stat sheet, mini chest, voxel relief map, book, dice & tavern!
       return {
         pos: [m.centerX - 0.55, 7.15 + m.scale * 1.65, 13.85 + m.scale * 2.15] as [number, number, number],
         target: [m.centerX * 0.55, 0.78, m.centerZ - 0.15] as [number, number, number],
@@ -303,7 +517,12 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     controls.update();
 
     let pieces: PieceRuntime[] = [];
-    let interactiveHits: THREE.Object3D[] = [world.sheetHitBox, world.chestHitBox, world.diceHitBox];
+    let interactiveHits: THREE.Object3D[] = [
+      world.sheetHitBox,
+      world.chestHitBox,
+      world.diceHitBox,
+      world.cvBook.hitBox,
+    ];
     let savedLayout: Record<string, VectorCoord> = loadSavedVectorLayout(
       projects,
       world.clampToLandscape
@@ -372,7 +591,12 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         p.shadow.geometry.dispose();
       }
       pieces = [];
-      interactiveHits = [world.sheetHitBox, world.chestHitBox, world.diceHitBox];
+      interactiveHits = [
+        world.sheetHitBox,
+        world.chestHitBox,
+        world.diceHitBox,
+        world.cvBook.hitBox,
+      ];
     }
 
     function nudgeAwayFromNeighbors(
@@ -467,24 +691,32 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
           return;
         }
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 4);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          frameId = window.setTimeout(cb, 16);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      frameId = window.setTimeout(poll, 4);
     }
 
     let pointerDown = false;
     let downTime = 0;
     let downX = 0;
     let downY = 0;
+    let sheetDragging = false;
+    let sheetLastDragY = 0;
+    let sheetDragTravel = 0;
+    let bookSwiping = false;
+    let bookSwipeStartX = 0;
+    let bookSwipeStartY = 0;
+    let lastSheetHoverCast = 0;
     let pressedPiece: PieceRuntime | null = null;
     let pressedSheet = false;
     let pressedChest = false;
     let pressedDice = false;
+    let pressedBook = false;
     let draggingPiece: PieceRuntime | null = null;
     let dragOffsetX = 0;
     let dragOffsetZ = 0;
@@ -492,8 +724,12 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     let hoveringSheet = false;
     let hoveringChest = false;
     let hoveringDice = false;
+    let hoveringBook = false;
     let lastHoverCast = 0;
     let cameraAnimating = false;
+    let camGlideStartMs = 0;
+    let camGlideTimed = false;
+    let prevWasSheetPreset = false;
     let sheetHighlightOpacity = 0;
     let chestHighlightOpacity = 0;
     let diceHighlightOpacity = 0;
@@ -541,6 +777,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       const pz = piece.built.group.position.z;
       _camGoalTarget.set(px, py + 0.65, pz);
       _camGoalPos.set(px - 0.85, py + 2.55, pz + 4.35);
+      camGlideTimed = false;
       cameraAnimating = true;
       requestRender();
       return projectWorldPoint(px, py + 0.85, pz);
@@ -577,44 +814,80 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       lastTickTime = now;
 
       let needsAnotherFrame = false;
+      let shadowDirty = false;
+
+      // Smoothly animate scrolling on the real 3D paper texture (zero upload!)
+      if (world.sheetController.step(dt)) {
+        needsAnotherFrame = true;
+      }
+
+      // Smoothly animate lifting/opening/page-turning on the real 3D CV book!
+      const wasFlipping = world.cvBook.isFlipping();
+      if (world.cvBook.step(dt)) {
+        needsAnotherFrame = true;
+      }
+      if (wasFlipping && !world.cvBook.isFlipping()) {
+        emitBookStatus();
+      }
 
       if (cameraAnimating) {
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, 3.8, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, 3.8, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, 3.8, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, 3.8, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, 3.8, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, 3.8, dt);
-        if (
-          camera.position.distanceToSquared(_camGoalPos) < 0.002 &&
-          controls.target.distanceToSquared(_camGoalTarget) < 0.002
-        ) {
-          cameraAnimating = false;
+        if (camGlideTimed) {
+          const rawT = Math.min(1, (now - camGlideStartMs) / SHEET_GLIDE_MS);
+          const eased = 1 - Math.pow(1 - rawT, 3);
+          camera.position.lerpVectors(_camStartPos, _camGoalPos, eased);
+          controls.target.lerpVectors(_camStartTarget, _camGoalTarget, eased);
+          if (rawT >= 1) {
+            camera.position.copy(_camGoalPos);
+            controls.target.copy(_camGoalTarget);
+            const wasDamping = controls.enableDamping;
+            controls.enableDamping = false;
+            controls.update();
+            controls.enableDamping = wasDamping;
+            cameraAnimating = false;
+            camGlideTimed = false;
+          } else {
+            needsAnotherFrame = true;
+          }
         } else {
-          needsAnotherFrame = true;
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, 5.2, dt);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, 5.2, dt);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, 5.2, dt);
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, 5.2, dt);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, 5.2, dt);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, 5.2, dt);
+          if (
+            camera.position.distanceToSquared(_camGoalPos) < 0.002 &&
+            controls.target.distanceToSquared(_camGoalTarget) < 0.002
+          ) {
+            cameraAnimating = false;
+          } else {
+            needsAnotherFrame = true;
+          }
         }
       }
 
-      const sheetGoal = hoveringSheet ? 0.58 : 0;
+      const sheetGoal = hoveringSheet && !sheetLockedRef.current && !bookOpenRef.current ? 0.58 : 0;
       if (Math.abs(sheetHighlightOpacity - sheetGoal) > 0.005) {
-        sheetHighlightOpacity = THREE.MathUtils.damp(sheetHighlightOpacity, sheetGoal, 8, dt);
+        sheetHighlightOpacity = THREE.MathUtils.damp(sheetHighlightOpacity, sheetGoal, 10, dt);
         (world.sheetHighlight.material as THREE.MeshBasicMaterial).opacity = sheetHighlightOpacity;
         needsAnotherFrame = true;
       }
 
-      const chestHlGoal = hoveringChest ? 0.56 : 0;
+      const chestHlGoal = hoveringChest && !bookOpenRef.current ? 0.56 : 0;
       if (Math.abs(chestHighlightOpacity - chestHlGoal) > 0.005) {
-        chestHighlightOpacity = THREE.MathUtils.damp(chestHighlightOpacity, chestHlGoal, 8, dt);
+        chestHighlightOpacity = THREE.MathUtils.damp(chestHighlightOpacity, chestHlGoal, 10, dt);
         (world.chestHighlight.material as THREE.MeshBasicMaterial).opacity = chestHighlightOpacity;
         needsAnotherFrame = true;
       }
 
-      const diceHlGoal = hoveringDice ? 0.56 : 0;
+      const diceHlGoal = hoveringDice && !bookOpenRef.current ? 0.56 : 0;
       if (Math.abs(diceHighlightOpacity - diceHlGoal) > 0.005) {
-        diceHighlightOpacity = THREE.MathUtils.damp(diceHighlightOpacity, diceHlGoal, 8, dt);
+        diceHighlightOpacity = THREE.MathUtils.damp(diceHighlightOpacity, diceHlGoal, 10, dt);
         (world.diceHighlight.material as THREE.MeshBasicMaterial).opacity = diceHighlightOpacity;
         needsAnotherFrame = true;
       }
+
+      world.cvBook.setHoveredHighlight(hoveringBook && !bookOpenRef.current);
 
       // Articulated Treasure Chest lid + rising 3D badges + golden interior glow
       const lidGoal = chestOpenRef.current ? -1.58 : 0;
@@ -625,13 +898,17 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         Math.abs(chestBadgeY - badgeYGoal) > 0.006 ||
         Math.abs(chestGlow - glowGoal) > 0.1
       ) {
-        chestLidAngle = THREE.MathUtils.damp(chestLidAngle, lidGoal, 4.8, dt);
-        chestBadgeY = THREE.MathUtils.damp(chestBadgeY, badgeYGoal, 4.0, dt);
-        chestGlow = THREE.MathUtils.damp(chestGlow, glowGoal, 4.4, dt);
+        chestLidAngle = THREE.MathUtils.damp(chestLidAngle, lidGoal, 5.4, dt);
+        chestBadgeY = THREE.MathUtils.damp(chestBadgeY, badgeYGoal, 4.6, dt);
+        chestGlow = THREE.MathUtils.damp(chestGlow, glowGoal, 5.0, dt);
         world.chestLidPivot.rotation.x = chestLidAngle;
         world.chestBadgesGroup.position.y = chestBadgeY;
         world.chestGlowLight.intensity = chestGlow;
+        world.chestGlowLight.visible = chestGlow > 0.08;
+        shadowDirty = true;
         needsAnotherFrame = true;
+      } else {
+        world.chestGlowLight.visible = chestGlow > 0.08;
       }
 
       // Physical tumbling voxel dice simulation inside felt dice tray
@@ -690,6 +967,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         }
         actor.mesh.position.set(s.x, s.y, s.z);
         actor.mesh.rotation.set(s.rx, s.ry, s.rz);
+        shadowDirty = true;
         if (s.active) needsAnotherFrame = true;
       }
 
@@ -755,6 +1033,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
           Math.abs(p.tiltX) > 0.002 ||
           Math.abs(p.tiltZ) > 0.002
         ) {
+          shadowDirty = true;
           needsAnotherFrame = true;
         }
       }
@@ -767,6 +1046,10 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
           screenX: sp.x,
           screenY: sp.y,
         });
+      }
+
+      if (shadowDirty && !isSoftwareGl) {
+        renderer.shadowMap.needsUpdate = true;
       }
 
       return needsAnotherFrame;
@@ -828,6 +1111,38 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
+      if (bookOpenRef.current) {
+        updateNdc(e.clientX, e.clientY);
+        sheetUvRaycaster.setFromCamera(_ndc, camera);
+        const pageHits = sheetUvRaycaster.intersectObjects(
+          [world.cvBook.leftPageMesh, world.cvBook.rightPageMesh],
+          false
+        );
+        if (pageHits.length === 0) {
+          callbacksRef.current.onExitBook();
+          return;
+        }
+        bookSwiping = true;
+        bookSwipeStartX = e.clientX;
+        bookSwipeStartY = e.clientY;
+        return;
+      }
+      if (sheetLockedRef.current) {
+        updateNdc(e.clientX, e.clientY);
+        sheetUvRaycaster.setFromCamera(_ndc, camera);
+        const paperHits = sheetUvRaycaster.intersectObject(world.sheetFront, false);
+        if (paperHits.length === 0) {
+          callbacksRef.current.onExitSheet();
+          return;
+        }
+        // Start touch/mouse vertical drag directly on the 3D paper!
+        sheetDragging = true;
+        sheetLastDragY = e.clientY;
+        sheetDragTravel = 0;
+        downX = e.clientX;
+        downY = e.clientY;
+        return;
+      }
       updateNdc(e.clientX, e.clientY);
       raycaster.setFromCamera(_ndc, camera);
       const hits = raycaster.intersectObjects(interactiveHits, false);
@@ -842,6 +1157,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
       if (hit.userData.type === 'sheet') {
         pressedSheet = true;
+        return;
+      }
+
+      if (hit.userData.type === 'book') {
+        pressedBook = true;
         return;
       }
 
@@ -879,7 +1199,76 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       }
     };
 
+    const onWheel = (e: WheelEvent) => {
+      if (bookOpenRef.current) {
+        e.preventDefault();
+        if (Math.abs(e.deltaY) > 16 || Math.abs(e.deltaX) > 16) {
+          const forward = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX > 0 : e.deltaY > 0;
+          if (forward) stepBookForward();
+          else stepBookBackward();
+        }
+        return;
+      }
+      if (!sheetLockedRef.current) return;
+      e.preventDefault();
+      if (world.sheetController.scrollBy(e.deltaY * 1.4)) {
+        requestRender();
+      }
+    };
+
     const onPointerMove = (e: PointerEvent) => {
+      if (bookOpenRef.current) {
+        if (bookSwiping) return;
+        const nowBook = performance.now();
+        if (nowBook - lastSheetHoverCast < 32) return;
+        lastSheetHoverCast = nowBook;
+        updateNdc(e.clientX, e.clientY);
+        sheetUvRaycaster.setFromCamera(_ndc, camera);
+        const pageHits = sheetUvRaycaster.intersectObjects(
+          [world.cvBook.leftPageMesh, world.cvBook.rightPageMesh],
+          false
+        );
+        if (pageHits.length === 0) {
+          const res = world.cvBook.setHoveredHotspot(null);
+          renderer.domElement.style.cursor = 'default';
+          if (res.changed) requestRender();
+          return;
+        }
+        const hit = pageHits[0];
+        const side = hit.object.userData.side as 'left' | 'right';
+        const uv = hit.uv;
+        const res = uv
+          ? world.cvBook.setHoveredHotspot(side, uv.x, uv.y)
+          : world.cvBook.setHoveredHotspot(null);
+        renderer.domElement.style.cursor = res.isInteractive ? 'pointer' : 'default';
+        if (res.changed) requestRender();
+        return;
+      }
+      if (sheetLockedRef.current) {
+        if (sheetDragging) {
+          const dy = e.clientY - sheetLastDragY;
+          sheetLastDragY = e.clientY;
+          sheetDragTravel += Math.abs(dy);
+          if (world.sheetController.scrollBy(-dy * 2.1)) {
+            requestRender();
+          }
+          renderer.domElement.style.cursor = 'grabbing';
+          return;
+        }
+        // Throttled UV hover test — ONLY re-renders WebGL when hovered card actually changes!
+        const nowSheet = performance.now();
+        if (nowSheet - lastSheetHoverCast < 32) return;
+        lastSheetHoverCast = nowSheet;
+        updateNdc(e.clientX, e.clientY);
+        sheetUvRaycaster.setFromCamera(_ndc, camera);
+        const hits = sheetUvRaycaster.intersectObject(world.sheetFront, false);
+        const uv = hits[0]?.uv;
+        const link = uv ? world.sheetController.hitTestContact(uv.x, uv.y) : null;
+        const changed = world.sheetController.setHoveredHref(link?.href ?? null);
+        renderer.domElement.style.cursor = link ? 'pointer' : hits.length > 0 ? 'ns-resize' : 'default';
+        if (changed) requestRender();
+        return;
+      }
       updateNdc(e.clientX, e.clientY);
 
       if (pointerDown && pressedPiece) {
@@ -913,11 +1302,13 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       const hits = raycaster.intersectObjects(interactiveHits, false);
 
       if (hits.length === 0) {
-        const changed = hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringDice;
+        const changed =
+          hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringDice || hoveringBook;
         hoveredPiece = null;
         hoveringSheet = false;
         hoveringChest = false;
         hoveringDice = false;
+        hoveringBook = false;
         renderer.domElement.style.cursor = 'grab';
         callbacksRef.current.onHoverUpdate(null);
         if (changed) requestRender();
@@ -926,25 +1317,45 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
       const hit = hits[0].object;
       if (hit.userData.type === 'sheet') {
-        const changed = !hoveringSheet || hoveredPiece !== null || hoveringChest || hoveringDice;
+        const changed =
+          !hoveringSheet || hoveredPiece !== null || hoveringChest || hoveringDice || hoveringBook;
         hoveredPiece = null;
         hoveringSheet = true;
         hoveringChest = false;
         hoveringDice = false;
+        hoveringBook = false;
         renderer.domElement.style.cursor = 'pointer';
         callbacksRef.current.onHoverUpdate({
           kind: 'sheet',
-          label: 'Character Sheet · Click to inspect bio & skills',
+          label: 'Character Sheet · Click to read bio & skills',
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        if (changed) requestRender();
+      } else if (hit.userData.type === 'book') {
+        const changed =
+          !hoveringBook || hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringDice;
+        hoveredPiece = null;
+        hoveringSheet = false;
+        hoveringChest = false;
+        hoveringDice = false;
+        hoveringBook = true;
+        renderer.domElement.style.cursor = 'pointer';
+        callbacksRef.current.onHoverUpdate({
+          kind: 'book',
+          label: 'Portfolio & CV Book · Click to open & download CV',
           screenX: e.clientX,
           screenY: e.clientY,
         });
         if (changed) requestRender();
       } else if (hit.userData.type === 'chest') {
-        const changed = !hoveringChest || hoveredPiece !== null || hoveringSheet || hoveringDice;
+        const changed =
+          !hoveringChest || hoveredPiece !== null || hoveringSheet || hoveringDice || hoveringBook;
         hoveredPiece = null;
         hoveringSheet = false;
         hoveringChest = true;
         hoveringDice = false;
+        hoveringBook = false;
         renderer.domElement.style.cursor = 'pointer';
         callbacksRef.current.onHoverUpdate({
           kind: 'chest',
@@ -954,11 +1365,13 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         });
         if (changed) requestRender();
       } else if (hit.userData.type === 'dice') {
-        const changed = !hoveringDice || hoveredPiece !== null || hoveringSheet || hoveringChest;
+        const changed =
+          !hoveringDice || hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringBook;
         hoveredPiece = null;
         hoveringSheet = false;
         hoveringChest = false;
         hoveringDice = true;
+        hoveringBook = false;
         renderer.domElement.style.cursor = 'pointer';
         callbacksRef.current.onHoverUpdate({
           kind: 'dice',
@@ -971,6 +1384,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         hoveringSheet = false;
         hoveringChest = false;
         hoveringDice = false;
+        hoveringBook = false;
         const found = pieces.find((p) => p.repo.name === hit.userData.repoName) ?? null;
         const changed = found !== hoveredPiece;
         hoveredPiece = found;
@@ -989,25 +1403,97 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
     const onPointerUp = (e: PointerEvent) => {
       clearHoldTimer();
+      if (bookSwiping) {
+        const dx = e.clientX - bookSwipeStartX;
+        const dy = e.clientY - bookSwipeStartY;
+        bookSwiping = false;
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
+          if (dx < 0) stepBookForward();
+          else stepBookBackward();
+          return;
+        }
+        if (Math.hypot(dx, dy) < 9 && bookOpenRef.current) {
+          updateNdc(e.clientX, e.clientY);
+          sheetUvRaycaster.setFromCamera(_ndc, camera);
+          const pageHits = sheetUvRaycaster.intersectObjects(
+            [world.cvBook.leftPageMesh, world.cvBook.rightPageMesh],
+            false
+          );
+          const hit = pageHits[0];
+          if (hit?.uv) {
+            const side = hit.object.userData.side as 'left' | 'right';
+            const action = world.cvBook.hitTestPage(side, hit.uv.x, hit.uv.y);
+            if (action?.kind === 'download_cv') {
+              dndAudio.playParchment();
+              callbacksRef.current.onDownloadCv();
+            } else if (action?.kind === 'link') {
+              openSheetLink(action.href);
+            } else if (action?.kind === 'flip_next') {
+              stepBookForward();
+            } else if (action?.kind === 'flip_prev') {
+              stepBookBackward();
+            }
+          }
+        }
+        return;
+      }
+      if (sheetDragging) {
+        const wasTap = sheetDragTravel < 7;
+        sheetDragging = false;
+        sheetDragTravel = 0;
+        renderer.domElement.style.cursor = 'ns-resize';
+        if (wasTap && sheetLockedRef.current) {
+          updateNdc(e.clientX, e.clientY);
+          sheetUvRaycaster.setFromCamera(_ndc, camera);
+          const hits = sheetUvRaycaster.intersectObject(world.sheetFront, false);
+          const uv = hits[0]?.uv;
+          const link = uv ? world.sheetController.hitTestContact(uv.x, uv.y) : null;
+          if (link) {
+            openSheetLink(link.href);
+          }
+        }
+        return;
+      }
       const wasDown = pointerDown;
       const elapsed = performance.now() - downTime;
       const travel = Math.hypot(e.clientX - downX, e.clientY - downY);
       const wasClick = wasDown && elapsed < 240 && travel < 6;
 
       pointerDown = false;
-      controls.enabled = true;
+      if (!sheetLockedRef.current) {
+        controls.enabled = true;
+      }
 
       if (pressedSheet) {
         pressedSheet = false;
         if (wasClick) {
           dndAudio.playParchment();
           const origin = projectWorldPoint(world.metrics.sheetX, 2.55, world.metrics.sheetZ);
+          sheetLockedRef.current = true;
+          world.sheetController.setInteractive(true);
+          controls.enabled = false;
+          hoveringSheet = false;
+          renderer.domElement.style.cursor = 'ns-resize';
+          callbacksRef.current.onHoverUpdate(null);
           const cfg = getPresetCoords('sheet');
+          _camStartPos.copy(camera.position);
+          _camStartTarget.copy(controls.target);
           _camGoalPos.set(...cfg.pos);
           _camGoalTarget.set(...cfg.target);
+          camGlideStartMs = performance.now();
+          camGlideTimed = true;
+          prevWasSheetPreset = true;
           cameraAnimating = true;
           requestRender();
           callbacksRef.current.onOpenSheet(origin);
+        }
+        return;
+      }
+
+      if (pressedBook) {
+        pressedBook = false;
+        if (wasClick) {
+          callbacksRef.current.onOpenBook();
         }
         return;
       }
@@ -1080,6 +1566,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     const onControlChange = () => requestRender();
     const onControlStart = () => {
       cameraAnimating = false;
+      camGlideTimed = false;
     };
     controls.addEventListener('change', onControlChange);
     controls.addEventListener('start', onControlStart);
@@ -1096,11 +1583,22 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     renderer.domElement.style.cursor = 'grab';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
     renderer.domElement.addEventListener('webglcontextlost', onContextLostEvent);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestoredEvent);
+
+    // Upgrade 3D sheet typography once Google Pixelify Sans / Silkscreen / JetBrains Mono load
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (!disposed) {
+          world.sheetController.refreshFonts();
+          requestRender();
+        }
+      });
+    }
 
     const onResize = () => {
       if (!container) return;
@@ -1109,7 +1607,31 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+      if (bookOpenRef.current) {
+        const pose = computeBookReadingPose();
+        world.cvBook.setMobilePageFocus(
+          pose.isPortrait
+            ? world.cvBook.getMobilePageFocus() === 'right'
+              ? 'right'
+              : 'left'
+            : 'both'
+        );
+        world.cvBook.setOpenTarget(true, pose);
+        emitBookStatus();
+      }
+      if (sheetLockedRef.current) {
+        const cfg = getSheetCameraPose();
+        _camGoalPos.set(...cfg.pos);
+        _camGoalTarget.set(...cfg.target);
+        camera.position.copy(_camGoalPos);
+        controls.target.copy(_camGoalTarget);
+        const wasDamping = controls.enableDamping;
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = wasDamping;
+        cameraAnimating = false;
+      }
       requestRender();
     };
     window.addEventListener('resize', onResize);
@@ -1117,8 +1639,13 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     const publicHandle: BoardCanvasHandle = {
       moveCameraTo: (preset: CameraPreset) => {
         const cfg = getPresetCoords(preset);
+        _camStartPos.copy(camera.position);
+        _camStartTarget.copy(controls.target);
         _camGoalPos.set(...cfg.pos);
         _camGoalTarget.set(...cfg.target);
+        camGlideStartMs = performance.now();
+        camGlideTimed = preset === 'sheet' || prevWasSheetPreset;
+        prevWasSheetPreset = preset === 'sheet';
         cameraAnimating = true;
         requestRender();
       },
@@ -1130,6 +1657,14 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       getSheetOrigin: () => projectWorldPoint(world.metrics.sheetX, 2.55, world.metrics.sheetZ),
       getChestOrigin: () => projectWorldPoint(world.metrics.chestX, 0.9, world.metrics.chestZ),
       getDiceOrigin: () => projectWorldPoint(world.metrics.diceX, 0.5, world.metrics.diceZ),
+      scrollSheetBy: (deltaPx: number) => {
+        if (!sheetLockedRef.current) return;
+        if (world.sheetController.scrollBy(deltaPx)) {
+          requestRender();
+        }
+      },
+      bookNextPage: () => stepBookForward(),
+      bookPrevPage: () => stepBookBackward(),
       triggerDiceRoll: () => {
         const cfg = getPresetCoords('dice');
         _camGoalPos.set(...cfg.pos);
@@ -1166,16 +1701,105 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         chestOpenRef.current = open;
         requestRender();
       },
+      setSheetLocked: (locked: boolean) => {
+        const prev = sheetLockedRef.current;
+        sheetLockedRef.current = locked;
+        world.sheetController.setInteractive(locked);
+        if (locked) {
+          controls.enabled = false;
+          hoveringSheet = false;
+          hoveredPiece = null;
+          hoveringChest = false;
+          hoveringDice = false;
+          renderer.domElement.style.cursor = 'ns-resize';
+          callbacksRef.current.onHoverUpdate(null);
+          prevWasSheetPreset = true;
+          if (prev && cameraAnimating && camGlideTimed) {
+            return;
+          }
+          const cfg = getSheetCameraPose();
+          _camStartPos.copy(camera.position);
+          _camStartTarget.copy(controls.target);
+          _camGoalPos.set(...cfg.pos);
+          _camGoalTarget.set(...cfg.target);
+          camera.updateMatrixWorld(true);
+          if (
+            camera.position.distanceToSquared(_camGoalPos) < 0.01 &&
+            controls.target.distanceToSquared(_camGoalTarget) < 0.01
+          ) {
+            camera.position.copy(_camGoalPos);
+            controls.target.copy(_camGoalTarget);
+            const wasDamping = controls.enableDamping;
+            controls.enableDamping = false;
+            controls.update();
+            controls.enableDamping = wasDamping;
+            cameraAnimating = false;
+            camGlideTimed = false;
+          } else {
+            camGlideStartMs = performance.now();
+            camGlideTimed = true;
+            cameraAnimating = true;
+          }
+          requestRender();
+        } else {
+          sheetDragging = false;
+          controls.enabled = true;
+          renderer.domElement.style.cursor = 'grab';
+          requestRender();
+        }
+      },
+      setBookOpen: (open: boolean) => {
+        const prev = bookOpenRef.current;
+        bookOpenRef.current = open;
+        if (open) {
+          controls.enabled = false;
+          cameraAnimating = false;
+          camGlideTimed = false;
+          hoveringBook = false;
+          hoveringSheet = false;
+          hoveringChest = false;
+          hoveringDice = false;
+          hoveredPiece = null;
+          callbacksRef.current.onHoverUpdate(null);
+          renderer.domElement.style.cursor = 'default';
+          const pose = computeBookReadingPose();
+          world.cvBook.setMobilePageFocus(pose.isPortrait ? 'left' : 'both');
+          world.cvBook.setOpenTarget(true, pose);
+          if (!prev) {
+            dndAudio.playBookOpen();
+          }
+          emitBookStatus();
+          requestRender();
+        } else {
+          bookSwiping = false;
+          world.cvBook.setHoveredHotspot(null);
+          world.cvBook.setOpenTarget(false);
+          if (!sheetLockedRef.current) {
+            controls.enabled = true;
+            renderer.domElement.style.cursor = 'grab';
+          }
+          if (prev) {
+            dndAudio.playParchment();
+          }
+          requestRender();
+        }
+      },
       rebuildForProjects: (next: ProjectRepo[]) => {
         if (next.length !== pieces.length) {
           scene.remove(world.root);
+          world.sheetController.dispose();
+          world.cvBook.dispose();
           disposeGroupContents(world.root);
-          world = buildTabletopWorld(profile, certificationsRef.current, next.length);
+          world = buildTabletopWorld(profile, certificationsRef.current, next.length, maxAniso);
+          world.chestGlowLight.visible = chestOpenRef.current;
           scene.add(world.root);
           syncDicePhysFromWorld();
+          renderer.shadowMap.needsUpdate = true;
         }
+        world.cvBook.rebuildContent(next, certificationsRef.current);
         savedLayout = loadSavedVectorLayout(next, world.clampToLandscape);
         buildPieces(next);
+        renderer.shadowMap.needsUpdate = true;
         requestRender();
       },
     };
@@ -1191,6 +1815,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       controls.removeEventListener('start', onControlStart);
       controls.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
@@ -1199,6 +1824,8 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       window.removeEventListener('resize', onResize);
 
       clearPieces();
+      world.sheetController.dispose();
+      world.cvBook.dispose();
       disposeGroupContents(world.root);
       shadowTex.dispose();
       renderer.dispose();
@@ -1220,6 +1847,14 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
   useEffect(() => {
     apiRef.current?.setChestOpen(chestOpen);
   }, [chestOpen]);
+
+  useEffect(() => {
+    apiRef.current?.setSheetLocked(sheetLocked);
+  }, [sheetLocked]);
+
+  useEffect(() => {
+    apiRef.current?.setBookOpen(bookOpen);
+  }, [bookOpen]);
 
   useEffect(() => {
     if (resetLayoutTrigger === 0) return;

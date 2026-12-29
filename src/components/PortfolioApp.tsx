@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  BookOpen,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Dices,
+  Download,
   Package,
   RotateCcw,
   ScrollText,
@@ -11,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CERTIFICATIONS } from '../data/certifications';
 import { PROFILE } from '../data/profile';
+import { downloadCvPdf } from '../lib/cvPdf';
 import { createRollResult } from '../lib/dice';
 import { ARCHETYPE_META, getArchetypeForRepo } from '../lib/miniatures';
 import { dndAudio } from '../lib/dndAudio';
@@ -28,6 +34,7 @@ import { DiceRollerModal } from './DiceRollerModal';
 import {
   DnDBoardCanvas,
   type BoardCanvasHandle,
+  type BookStatusInfo,
   type HeldPieceInfo,
   type HoverInfo,
 } from './DnDBoardCanvas';
@@ -48,16 +55,6 @@ function formatSize(kb?: number): string {
 function defaultOrigin(): ScreenOrigin {
   if (typeof window === 'undefined') return { x: 640, y: 360 };
   return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-}
-
-function computeOriginOffset(origin: ScreenOrigin): React.CSSProperties {
-  if (typeof window === 'undefined') return {};
-  const dx = Math.round(origin.x - window.innerWidth / 2);
-  const dy = Math.round(origin.y - window.innerHeight / 2);
-  return {
-    ['--dnd-dx' as string]: `${Math.max(-420, Math.min(420, dx))}px`,
-    ['--dnd-dy' as string]: `${Math.max(-320, Math.min(320, dy))}px`,
-  };
 }
 
 export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) => {
@@ -84,7 +81,15 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     origin: ScreenOrigin;
   } | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetOrigin, setSheetOrigin] = useState<ScreenOrigin>(() => defaultOrigin());
+  const [bookOpen, setBookOpen] = useState(false);
+  const [bookStatus, setBookStatus] = useState<BookStatusInfo>({
+    open: false,
+    pageStart: 1,
+    pageEnd: 2,
+    totalPages: 8,
+    canPrev: false,
+    canNext: true,
+  });
 
   const [chestOpen, setChestOpen] = useState(false);
   const [chestModalOpen, setChestModalOpen] = useState(false);
@@ -99,7 +104,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
   );
   const [rollHistory, setRollHistory] = useState<DiceRollResult[]>([]);
 
-  const otherModalOpen = Boolean(selectedRepo || sheetOpen || chestModalOpen || diceOpen);
+  const otherModalOpen = Boolean(selectedRepo || sheetOpen || bookOpen || chestModalOpen || diceOpen);
   const anyModalOpen = otherModalOpen || secretaryOpen;
 
   const clearPendingOpen = useCallback(() => {
@@ -133,11 +138,16 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     return () => controller.abort();
   }, []);
 
+  const handleDownloadCv = useCallback(() => {
+    downloadCvPdf(PROFILE, projects, CERTIFICATIONS);
+  }, [projects]);
+
   const closeAllModals = useCallback(
     (returnToBoard = true) => {
       clearPendingOpen();
       setSelectedRepo(null);
       setSheetOpen(false);
+      setBookOpen(false);
       setChestModalOpen(false);
       setChestOpen(false);
       setDiceOpen(false);
@@ -150,12 +160,34 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     [clearPendingOpen]
   );
 
-  // Keyboard shortcuts: H collapses dock, Escape closes active modal
+  // Keyboard shortcuts: Escape closes active view, Arrows/Page navigate sheet or CV book, H collapses dock
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (anyModalOpen || chestOpen) {
           closeAllModals(true);
+        }
+      } else if (bookOpen) {
+        if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+          e.preventDefault();
+          boardRef.current?.bookNextPage();
+        } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault();
+          boardRef.current?.bookPrevPage();
+        }
+      } else if (sheetOpen) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          boardRef.current?.scrollSheetBy(140);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          boardRef.current?.scrollSheetBy(-140);
+        } else if (e.key === 'PageDown' || e.key === ' ') {
+          e.preventDefault();
+          boardRef.current?.scrollSheetBy(420);
+        } else if (e.key === 'PageUp') {
+          e.preventDefault();
+          boardRef.current?.scrollSheetBy(-420);
         }
       } else if (
         (e.key === 'h' || e.key === 'H') &&
@@ -168,18 +200,62 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [anyModalOpen, chestOpen, closeAllModals]);
+  }, [anyModalOpen, chestOpen, sheetOpen, bookOpen, closeAllModals]);
+
+  const handleOpenBook = useCallback(() => {
+    clearPendingOpen();
+    setSelectedRepo(null);
+    setSheetOpen(false);
+    setChestModalOpen(false);
+    setChestOpen(false);
+    setDiceOpen(false);
+    setSecretaryOpen(false);
+    setHoverInfo(null);
+    setHeldPiece(null);
+    setCameraPreset('book');
+    setBookOpen(true);
+  }, [clearPendingOpen]);
+
+  const handleOpenSheet = useCallback(
+    (_origin?: ScreenOrigin, fromDock = false) => {
+      clearPendingOpen();
+      setSelectedRepo(null);
+      setBookOpen(false);
+      setChestModalOpen(false);
+      setChestOpen(false);
+      setDiceOpen(false);
+      setSecretaryOpen(false);
+      setHoverInfo(null);
+      setHeldPiece(null);
+      setCameraPreset('sheet');
+      if (fromDock) {
+        boardRef.current?.moveCameraTo('sheet');
+      }
+      setSheetOpen(true);
+    },
+    [clearPendingOpen]
+  );
 
   const handleSelectPreset = useCallback(
     (preset: CameraPreset) => {
       clearPendingOpen();
+      if (preset === 'sheet') {
+        handleOpenSheet(undefined, true);
+        return;
+      }
+      if (preset === 'book') {
+        handleOpenBook();
+        return;
+      }
+      setSheetOpen(false);
+      setBookOpen(false);
       setCameraPreset(preset);
       setPresetTrigger((n) => n + 1);
       if (preset !== 'chest') {
         setChestOpen(false);
       }
     },
-    [clearPendingOpen]
+    [clearPendingOpen, handleOpenSheet, handleOpenBook]
   );
 
   const handleToggleSound = useCallback(() => {
@@ -208,6 +284,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     (repo: ProjectRepo, archetype: PieceArchetype, origin: ScreenOrigin) => {
       clearPendingOpen();
       setSheetOpen(false);
+      setBookOpen(false);
       setChestModalOpen(false);
       setChestOpen(false);
       setDiceOpen(false);
@@ -233,37 +310,12 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     [selectedRepo, projects]
   );
 
-  const handleOpenSheet = useCallback(
-    (origin?: ScreenOrigin, fromDock = false) => {
-      clearPendingOpen();
-      setSelectedRepo(null);
-      setChestModalOpen(false);
-      setChestOpen(false);
-      setDiceOpen(false);
-      setSecretaryOpen(false);
-      setHoverInfo(null);
-      setHeldPiece(null);
-      setCameraPreset('sheet');
-      const resolvedOrigin = origin ?? boardRef.current?.getSheetOrigin() ?? defaultOrigin();
-      setSheetOrigin(resolvedOrigin);
-      if (fromDock) {
-        boardRef.current?.moveCameraTo('sheet');
-        openTimerRef.current = window.setTimeout(() => {
-          setSheetOrigin(boardRef.current?.getSheetOrigin() ?? resolvedOrigin);
-          setSheetOpen(true);
-        }, 260);
-      } else {
-        setSheetOpen(true);
-      }
-    },
-    [clearPendingOpen]
-  );
-
   const handleOpenChest = useCallback(
     (origin?: ScreenOrigin, fromDock = false) => {
       clearPendingOpen();
       setSelectedRepo(null);
       setSheetOpen(false);
+      setBookOpen(false);
       setDiceOpen(false);
       setSecretaryOpen(false);
       setHoverInfo(null);
@@ -278,7 +330,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         openTimerRef.current = window.setTimeout(() => {
           setChestOrigin(boardRef.current?.getChestOrigin() ?? resolvedOrigin);
           setChestModalOpen(true);
-        }, 320);
+        }, 160);
       } else {
         setChestModalOpen(true);
       }
@@ -291,6 +343,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       clearPendingOpen();
       setSelectedRepo(null);
       setSheetOpen(false);
+      setBookOpen(false);
       setChestModalOpen(false);
       setChestOpen(false);
       setSecretaryOpen(false);
@@ -305,7 +358,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         openTimerRef.current = window.setTimeout(() => {
           setDiceOrigin(boardRef.current?.getDiceOrigin() ?? resolvedOrigin);
           setDiceOpen(true);
-        }, 320);
+        }, 160);
       } else {
         setDiceOpen(true);
       }
@@ -351,12 +404,19 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         profile={PROFILE}
         certifications={CERTIFICATIONS}
         chestOpen={chestOpen}
+        sheetLocked={sheetOpen}
+        bookOpen={bookOpen}
         cameraPreset={cameraPreset}
         presetTrigger={presetTrigger}
         resetLayoutTrigger={resetLayoutTrigger}
         handleRef={boardRef}
         onSelectRepo={handleSelectRepo}
         onOpenSheet={(origin) => handleOpenSheet(origin, false)}
+        onExitSheet={() => closeAllModals(true)}
+        onOpenBook={handleOpenBook}
+        onExitBook={() => setBookOpen(false)}
+        onBookStatus={setBookStatus}
+        onDownloadCv={handleDownloadCv}
         onOpenChest={(origin) => handleOpenChest(origin, false)}
         onOpenDice={(origin) => handleOpenDice(origin, false)}
         onHoldUpdate={setHeldPiece}
@@ -365,7 +425,11 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       />
 
       {/* Minimal Top-Left Guild Scroll Nameplate */}
-      <header className="pointer-events-none fixed top-5 left-5 sm:left-6 z-20 max-w-[calc(100vw-2.5rem)]">
+      <header
+        className={`pointer-events-none fixed top-5 left-5 sm:left-6 z-20 max-w-[calc(100vw-2.5rem)] transition-opacity duration-200 ${
+          sheetOpen || bookOpen ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
         <PixelScroll
           variant="horizontal"
           style={{ padding: '24px 36px' }}
@@ -388,6 +452,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
             clearPendingOpen();
             setSelectedRepo(null);
             setSheetOpen(false);
+            setBookOpen(false);
             setChestModalOpen(false);
             setChestOpen(false);
             setDiceOpen(false);
@@ -490,7 +555,11 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       )}
 
       {/* Collapsible Bottom Horizontal Scroll Banner Dock */}
-      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center w-max max-w-[94vw]">
+      <div
+        className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center w-max max-w-[94vw] transition-opacity duration-200 ${
+          sheetOpen || bookOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+      >
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
@@ -514,7 +583,6 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
                 [
                   { id: 'board', label: 'Board' },
                   { id: 'sheet', label: 'Sheet' },
-                  { id: 'overview', label: 'Overview' },
                 ] as Array<{ id: CameraPreset; label: string }>
               ).map((view) => (
                 <button
@@ -526,6 +594,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
                     !chestModalOpen &&
                     !diceOpen &&
                     !sheetOpen &&
+                    !bookOpen &&
                     !secretaryOpen
                       ? 'dnd-tab-active'
                       : 'dnd-tab-idle'
@@ -545,6 +614,17 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
             >
               <ScrollText className={`w-3.5 h-3.5 ${sheetOpen ? 'text-[#f8da9c]' : 'text-[#7c1f1a]'}`} />
               <span>Profile</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenBook}
+              className={`dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                bookOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
+              }`}
+            >
+              <BookOpen className={`w-3.5 h-3.5 ${bookOpen ? 'text-[#f8da9c]' : 'text-[#6b211f]'}`} />
+              <span>CV Book</span>
             </button>
 
             <button
@@ -635,164 +715,78 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         />
       )}
 
-      {/* Full Character Record Scroll Modal */}
+      {/* Minimal corner Put Back button when reading directly on the 3D easel paper (NO popup/overlay!) */}
       {sheetOpen && (
-        <div
-          className="dnd-backdrop-enter fixed inset-0 z-40 flex items-center justify-center bg-[#120b07]/80 p-5 md:p-7"
-          onClick={() => closeAllModals(true)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="sheet-modal-title"
-        >
-          <div
-            className="dnd-scroll-enter w-full max-w-3xl max-h-[88vh]"
-            style={computeOriginOffset(sheetOrigin)}
-            onClick={(e) => e.stopPropagation()}
+        <>
+          <button
+            type="button"
+            onClick={() => closeAllModals(true)}
+            className="dnd-paper-settle dnd-ink-btn dnd-pixel-label fixed top-5 right-5 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 text-[10px] tracking-wider cursor-pointer whitespace-nowrap"
+            aria-label="Put profile sheet back on easel"
           >
-            <PixelScroll
-              variant="vertical"
-              className="w-full max-h-[88vh]"
-              innerClassName="overflow-y-auto max-h-[calc(88vh-68px)] px-2 md:px-4 py-1 pr-2"
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>PUT BACK</span>
+          </button>
+          <p className="pointer-events-none dnd-paper-settle fixed bottom-4 left-1/2 -translate-x-1/2 z-30 dnd-pixel-label text-[8px] tracking-wider text-[#f2ca83] bg-[#24140b]/88 border-2 border-[#633312] px-3 py-1 whitespace-nowrap">
+            SCROLL ON PAPER · CLICK LINKS · ESC TO PUT BACK
+          </p>
+        </>
+      )}
+
+      {/* Minimal non-popup controls when holding & reading the real 3D CV Book */}
+      {bookOpen && (
+        <>
+          <button
+            type="button"
+            onClick={() => setBookOpen(false)}
+            className="dnd-paper-settle fixed top-5 right-5 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#29211d] text-[#f6f1e6] border border-[#b99352]/75 font-mono text-[11px] font-semibold tracking-wider uppercase cursor-pointer whitespace-nowrap hover:bg-[#3d2e27] transition-colors"
+            aria-label="Close book and place back on table"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Close Book</span>
+          </button>
+
+          <div className="dnd-paper-settle fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-[#241d19]/92 border border-[#b99352]/65 px-2.5 py-1.5 max-w-[95vw]">
+            <button
+              type="button"
+              onClick={() => boardRef.current?.bookPrevPage()}
+              disabled={!bookStatus.canPrev}
+              className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-mono text-[#f6f1e6] hover:bg-[#3a2f29] disabled:opacity-35 disabled:pointer-events-none cursor-pointer whitespace-nowrap transition-colors"
+              aria-label="Previous page"
             >
-              <div className="flex items-start justify-between gap-4 pb-4">
-                <div>
-                  <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-1.5">
-                    CHARACTER RECORD · {PROFILE.availability}
-                  </p>
-                  <h2
-                    id="sheet-modal-title"
-                    className="dnd-pixel-text text-3xl md:text-4xl font-bold text-[#2c1507] leading-tight"
-                  >
-                    {PROFILE.fullName}
-                  </h2>
-                  <p className="dnd-pixel-label text-[9px] text-[#5e2d0e] mt-1.5">
-                    {PROFILE.title} · {PROFILE.location}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => closeAllModals(true)}
-                  className="dnd-wax-seal cursor-pointer shrink-0"
-                  aria-label="Close character sheet scroll"
-                >
-                  <svg width="12" height="12" viewBox="0 0 6 6" shapeRendering="crispEdges" aria-hidden="true">
-                    <rect x="0" y="0" width="2" height="2" fill="#f8da9c" />
-                    <rect x="4" y="0" width="2" height="2" fill="#f8da9c" />
-                    <rect x="2" y="2" width="2" height="2" fill="#f8da9c" />
-                    <rect x="0" y="4" width="2" height="2" fill="#f8da9c" />
-                    <rect x="4" y="4" width="2" height="2" fill="#f8da9c" />
-                  </svg>
-                </button>
-              </div>
+              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Prev</span>
+            </button>
 
-              <div className="dnd-pixel-divider mb-6" aria-hidden="true" />
+            <span className="px-2 font-mono text-[11px] text-[#d6cfc2] tabular-nums whitespace-nowrap">
+              {bookStatus.pageStart === bookStatus.pageEnd
+                ? `${bookStatus.pageStart} / ${bookStatus.totalPages}`
+                : `${bookStatus.pageStart}–${bookStatus.pageEnd} / ${bookStatus.totalPages}`}
+            </span>
 
-              <div className="space-y-6">
-                {/* Bio & Focus */}
-                <div className="grid md:grid-cols-2 gap-6">
-                  <div>
-                    <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2 dnd-heading-underline pb-1">
-                      Background
-                    </h3>
-                    <p className="dnd-pixel-body text-[14px] leading-relaxed text-[#2c1507]">
-                      {PROFILE.bio}
-                    </p>
-                  </div>
-                  <div>
-                    <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2 dnd-heading-underline pb-1">
-                      Current Focus
-                    </h3>
-                    <p className="dnd-pixel-body text-[14px] leading-relaxed text-[#2c1507]">
-                      {PROFILE.focus}
-                    </p>
-                  </div>
-                </div>
+            <button
+              type="button"
+              onClick={() => boardRef.current?.bookNextPage()}
+              disabled={!bookStatus.canNext}
+              className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-mono text-[#f6f1e6] hover:bg-[#3a2f29] disabled:opacity-35 disabled:pointer-events-none cursor-pointer whitespace-nowrap transition-colors"
+              aria-label="Next page"
+            >
+              <span>Next</span>
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
 
-                {/* Skills Ledger */}
-                <div>
-                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-3">
-                    Skills & Proficiencies
-                  </h3>
-                  <div className="grid sm:grid-cols-3 gap-4 py-1">
-                    {PROFILE.skillGroups.map((group) => (
-                      <PixelScroll
-                        key={group.category}
-                        variant="card"
-                        shadow={false}
-                      >
-                        <p className="dnd-pixel-label text-[9px] text-[#7c1f1a] mb-2">
-                          {group.category}
-                        </p>
-                        <p className="dnd-pixel-body text-xs font-semibold leading-relaxed text-[#2c1507]">
-                          {group.items.join(' · ')}
-                        </p>
-                      </PixelScroll>
-                    ))}
-                  </div>
-                </div>
+            <span className="w-px h-4 bg-[#b99352]/40 mx-0.5" aria-hidden="true" />
 
-                <div className="dnd-pixel-rule" aria-hidden="true" />
-
-                {/* Education & Experience Chronicle */}
-                <div>
-                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-2">
-                    Chronicle & Experience
-                  </h3>
-                  <div className="divide-y-2 divide-dashed divide-[#8f4c1e]">
-                    {PROFILE.experience.map((item) => (
-                      <div
-                        key={item.role}
-                        className="py-3.5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2"
-                      >
-                        <div>
-                          <p className="dnd-pixel-text text-base font-bold text-[#2c1507]">
-                            {item.role}{' '}
-                            <span className="font-normal text-[#5e2d0e]">— {item.org}</span>
-                          </p>
-                          <p className="dnd-pixel-body text-xs text-[#3c1e0a] mt-1 max-w-xl leading-relaxed">
-                            {item.summary}
-                          </p>
-                        </div>
-                        <span className="dnd-pixel-label text-[9px] tabular-nums text-[#7c1f1a] whitespace-nowrap shrink-0">
-                          {item.period}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="dnd-pixel-rule" aria-hidden="true" />
-
-                {/* Contact Links */}
-                <div>
-                  <h3 className="dnd-pixel-text text-lg font-bold tracking-wide text-[#7c1f1a] mb-3">
-                    Send a Raven · Contact
-                  </h3>
-                  <div className="grid sm:grid-cols-3 gap-3.5">
-                    {PROFILE.contact.map((link) => (
-                      <a
-                        key={link.label}
-                        href={link.href}
-                        target={link.href.startsWith('http') ? '_blank' : undefined}
-                        rel={link.href.startsWith('http') ? 'noreferrer' : undefined}
-                        className="block transition-transform hover:-translate-y-0.5"
-                      >
-                        <PixelScroll variant="card" shadow={false}>
-                          <p className="dnd-pixel-label text-[8px] text-[#5e2d0e] mb-1">
-                            {link.label}
-                          </p>
-                          <p className="text-xs font-mono font-semibold text-[#2c1507] truncate">
-                            {link.value}
-                          </p>
-                        </PixelScroll>
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </PixelScroll>
+            <button
+              type="button"
+              onClick={handleDownloadCv}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#6b211f] text-[#f6f1e6] border border-[#b99352]/65 font-mono text-[11px] font-semibold tracking-wide cursor-pointer whitespace-nowrap hover:bg-[#822826] transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>CV PDF</span>
+            </button>
           </div>
-        </div>
+        </>
       )}
     </div>
   );
