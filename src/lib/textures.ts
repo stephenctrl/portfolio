@@ -507,35 +507,59 @@ function wrapText(
 // Crisp pixel nameplate plaque
 export function createDetailedNameplateTexture(
   name: string,
-  accentHex: string
+  accentHex: string,
+  isLive = false
 ): THREE.CanvasTexture {
-  const w = 144;
-  const h = 28;
+  const w = 384;
+  const h = 76;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
-  ctx.imageSmoothingEnabled = false;
 
-  ctx.fillStyle = '#14100d';
-  ctx.fillRect(0, 0, w, h);
+  ctx.clearRect(0, 0, w, h);
+
+  // Subtle drop shadow band
+  ctx.fillStyle = 'rgba(8, 5, 3, 0.55)';
+  ctx.fillRect(6, 8, w - 6, h - 8);
+
+  // Deep espresso plaque body
+  ctx.fillStyle = '#180f0a';
+  ctx.fillRect(2, 2, w - 8, h - 8);
+
+  // Brass outer frame + archetype accent inner top/left edge
+  ctx.strokeStyle = '#c89b4f';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, w - 12, h - 12);
 
   ctx.fillStyle = accentHex;
-  ctx.fillRect(0, 0, w, 3);
-  ctx.fillRect(0, h - 3, w, 3);
-  ctx.fillRect(0, 0, 3, h);
-  ctx.fillRect(w - 3, 0, 3, h);
+  ctx.fillRect(6, 6, 12, h - 16);
 
-  const clean = name.replace(/[_-]+/g, ' ');
+  const clean = name.replace(/[_-]+/g, ' ').toUpperCase();
   const label = clean.length > 16 ? clean.slice(0, 15) + '…' : clean;
 
-  ctx.fillStyle = '#f5e6c4';
-  ctx.font = 'bold 12px monospace';
+  ctx.fillStyle = '#f8ecd0';
+  ctx.font = '700 30px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label.toUpperCase(), w / 2, h / 2 + 1);
+  const textX = isLive ? w / 2 - 10 : w / 2 + 4;
+  ctx.fillText(label, textX, h / 2 - 1);
 
-  return makeStrictPixelTex(canvas, true);
+  if (isLive) {
+    // Crisp emerald live indicator dot for deployed apps
+    ctx.fillStyle = '#4ade80';
+    ctx.beginPath();
+    ctx.arc(w - 30, h / 2 - 2, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 // Pixelated dithered contact shadow (blocky 16x16 shadow grid!)

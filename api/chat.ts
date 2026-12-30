@@ -1,4 +1,8 @@
-import { createRateLimiter, runSecretaryChat } from '../server/secretary.ts';
+import {
+  createRateLimiter,
+  isSecretaryConfigured,
+  runSecretaryChat,
+} from '../server/secretary.ts';
 
 interface VercelReq {
   method?: string;
@@ -15,9 +19,15 @@ interface VercelRes {
 const allowRequest = createRateLimiter(20, 60_000);
 
 export default async function handler(req: VercelReq, res: VercelRes) {
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ available: isSecretaryConfigured() });
+    return;
+  }
+
   if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ error: 'Method not allowed. Use POST.' });
+    res.setHeader('Allow', 'GET, POST');
+    res.status(405).json({ error: 'Method not allowed. Use GET or POST.' });
     return;
   }
 

@@ -2,7 +2,11 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRateLimiter, runSecretaryChat } from './server/secretary.ts';
+import {
+  createRateLimiter,
+  isSecretaryConfigured,
+  runSecretaryChat,
+} from './server/secretary.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,6 +20,11 @@ async function startServer() {
   app.use(express.json({ limit: '32kb' }));
 
   const allowRequest = createRateLimiter(20, 60_000);
+
+  app.get('/api/chat/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ available: isSecretaryConfigured() });
+  });
 
   app.post('/api/chat', async (req, res) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
@@ -43,13 +52,26 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     const indexHtml = path.join(distDir, 'index.html');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.includes(`${path.sep}previews${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+          } else if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.use((req, res, next) => {
       if (req.method !== 'GET' || req.path.startsWith('/api/')) {
         next();
         return;
       }
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexHtml);
       } else {
         res.status(404).send('Build output not found. Run npm run build first.');

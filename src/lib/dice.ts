@@ -49,3 +49,50 @@ export function formatRollFlavor(die: DieType, value: number): string {
   if (value <= Math.floor(sides * 0.25)) return 'A humble roll — tread carefully.';
   return 'A steady roll across the oak table.';
 }
+
+export interface RollGlowPalette {
+  lightHex: number;
+  ringHex: number;
+  bodyHex: number;
+  accentHex: string;
+  badgeText: string;
+}
+
+export function getRollGlowPalette(die: DieType, value: number): RollGlowPalette {
+  const sides = DIE_SIDES[die];
+  if (die === 'd20' && value === 20) {
+    return {
+      lightHex: 0xffd15c,
+      ringHex: 0xffe484,
+      bodyHex: 0xd99b26,
+      accentHex: '#ffe484',
+      badgeText: 'CRITICAL 20',
+    };
+  }
+  if (die === 'd20' && value === 1) {
+    return {
+      lightHex: 0xff4d42,
+      ringHex: 0xff6b5e,
+      bodyHex: 0x991f1a,
+      accentHex: '#ff8a80',
+      badgeText: 'CRITICAL MISS',
+    };
+  }
+  if (value === sides) {
+    return {
+      lightHex: 0x56f0b2,
+      ringHex: 0x7efcd0,
+      bodyHex: 0x1b7a58,
+      accentHex: '#7efcd0',
+      badgeText: `MAX ${die.toUpperCase()}`,
+    };
+  }
+  return {
+    lightHex: 0x67d8f5,
+    ringHex: 0x99e9fc,
+    bodyHex: 0x2c4b85,
+    accentHex: '#ffe08a',
+    badgeText: `${die.toUpperCase()} ROLLED`,
+  };
+}
+

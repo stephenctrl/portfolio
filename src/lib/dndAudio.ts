@@ -231,6 +231,51 @@ class DndAudioEngine {
     gain.connect(ctx.destination);
     noise.start(now);
   }
+
+  playGemSelect(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [659.25, 987.77, 1318.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.045;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.036, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.32);
+    });
+  }
+
+  playDiceReveal(critical?: 'nat20' | 'nat1'): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const freqs =
+      critical === 'nat20'
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : critical === 'nat1'
+        ? [220, 185, 146.83]
+        : [392, 523.25, 659.25];
+    freqs.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = critical === 'nat1' ? 'triangle' : 'sine';
+      const t = now + i * 0.055;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(critical === 'nat20' ? 0.06 : 0.042, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.4);
+    });
+  }
 }
 
 export const dndAudio = new DndAudioEngine();
+

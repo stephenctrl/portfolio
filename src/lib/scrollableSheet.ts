@@ -31,6 +31,7 @@ export interface ScrollableSheetController {
 
 const SHEET_W = 1024;
 const VIEW_H = 1338; // Exact aspect ratio matching PlaneGeometry(3.92, 5.12)
+const SHEET_TEX_SCALE = 1.5; // 1536x2007 viewport pixels -> razor-sharp typography with zero scroll upload
 export const SHEET_WORLD_W = 3.92;
 export const SHEET_WORLD_H = 5.12;
 const PAD_X = 76;
@@ -233,23 +234,25 @@ export function createScrollableSheetController(
   profile: ProfileData,
   maxAnisotropy = 4
 ): ScrollableSheetController {
-  // 1. Static toasted edge frame + feathered clip bands (uploaded ONCE!)
+  // 1. Static toasted edge frame + feathered clip bands (uploaded ONCE at 1.5x!)
   const frameCanvas = document.createElement('canvas');
-  frameCanvas.width = SHEET_W;
-  frameCanvas.height = VIEW_H;
-  paintParchmentEdgeFrame(frameCanvas.getContext('2d')!, SHEET_W, VIEW_H);
+  frameCanvas.width = Math.round(SHEET_W * SHEET_TEX_SCALE);
+  frameCanvas.height = Math.round(VIEW_H * SHEET_TEX_SCALE);
+  const frameCtx = frameCanvas.getContext('2d')!;
+  frameCtx.scale(SHEET_TEX_SCALE, SHEET_TEX_SCALE);
+  paintParchmentEdgeFrame(frameCtx, SHEET_W, VIEW_H);
 
   const frameTexture = new THREE.CanvasTexture(frameCanvas);
   frameTexture.colorSpace = THREE.SRGBColorSpace;
   frameTexture.magFilter = THREE.LinearFilter;
   frameTexture.minFilter = THREE.LinearMipmapLinearFilter;
   frameTexture.generateMipmaps = true;
-  frameTexture.anisotropy = Math.min(4, maxAnisotropy);
+  frameTexture.anisotropy = Math.min(8, maxAnisotropy);
 
-  // 2. Full scrollable parchment canvas (uploaded ONCE; scrolling moves ONLY contentTexture.offset.y!)
+  // 2. Full scrollable parchment canvas (uploaded ONCE at 1.5x; scrolling moves ONLY contentTexture.offset.y!)
   const fullCanvas = document.createElement('canvas');
-  fullCanvas.width = SHEET_W;
-  fullCanvas.height = VIEW_H;
+  fullCanvas.width = Math.round(SHEET_W * SHEET_TEX_SCALE);
+  fullCanvas.height = Math.round(VIEW_H * SHEET_TEX_SCALE);
 
   const contentTexture = new THREE.CanvasTexture(fullCanvas);
   contentTexture.colorSpace = THREE.SRGBColorSpace;
@@ -258,7 +261,7 @@ export function createScrollableSheetController(
   contentTexture.generateMipmaps = true;
   contentTexture.wrapS = THREE.ClampToEdgeWrapping;
   contentTexture.wrapT = THREE.ClampToEdgeWrapping;
-  contentTexture.anisotropy = Math.min(4, maxAnisotropy);
+  contentTexture.anisotropy = Math.min(8, maxAnisotropy);
 
   // 3. Zero-upload 3D overlay quads for scrollbar, hint label, and card hover highlight
   const overlayGroup = new THREE.Group();
@@ -315,15 +318,16 @@ export function createScrollableSheetController(
   hoverCardMesh.renderOrder = 1;
   overlayGroup.add(hoverCardMesh);
 
-  // Bottom "↓ SCROLL TO READ MORE" tiny static canvas quad (uploaded once!)
+  // Bottom "↓ SCROLL TO READ MORE" tiny static canvas quad (uploaded once at 2x!)
   const hintCanvas = document.createElement('canvas');
-  hintCanvas.width = 420;
-  hintCanvas.height = 44;
+  hintCanvas.width = 840;
+  hintCanvas.height = 88;
   const hintTexture = new THREE.CanvasTexture(hintCanvas);
   hintTexture.colorSpace = THREE.SRGBColorSpace;
   hintTexture.magFilter = THREE.LinearFilter;
-  hintTexture.minFilter = THREE.LinearFilter;
-  hintTexture.generateMipmaps = false;
+  hintTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  hintTexture.generateMipmaps = true;
+  hintTexture.anisotropy = Math.min(8, maxAnisotropy);
 
   const hintMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(420 * pxToWorldX, 44 * pxToWorldY),
@@ -353,12 +357,14 @@ export function createScrollableSheetController(
 
   function paintHint() {
     const hctx = hintCanvas.getContext('2d')!;
+    hctx.setTransform(1, 0, 0, 1, 0, 0);
     hctx.clearRect(0, 0, hintCanvas.width, hintCanvas.height);
+    hctx.scale(2, 2);
     hctx.textAlign = 'center';
     hctx.textBaseline = 'middle';
-    hctx.fillStyle = '#5a1e12';
-    hctx.font = `700 16px ${fontLabel}`;
-    hctx.fillText('↓ SCROLL TO READ MORE', hintCanvas.width / 2, hintCanvas.height / 2);
+    hctx.fillStyle = '#47150a';
+    hctx.font = `700 17px ${fontLabel}`;
+    hctx.fillText('↓ SCROLL TO READ MORE', 210, 22);
     hintTexture.needsUpdate = true;
   }
 
@@ -414,6 +420,7 @@ export function createScrollableSheetController(
     paintHint();
 
     const measureCtx = fullCanvas.getContext('2d')!;
+    measureCtx.setTransform(1, 0, 0, 1, 0, 0);
     measureCtx.textBaseline = 'top';
 
     // Pass 1: compute total height accurately
@@ -450,8 +457,9 @@ export function createScrollableSheetController(
     y += 164;
 
     totalH = Math.max(VIEW_H, Math.ceil(y));
-    fullCanvas.height = totalH;
+    fullCanvas.height = Math.round(totalH * SHEET_TEX_SCALE);
     const ctx = fullCanvas.getContext('2d')!;
+    ctx.setTransform(SHEET_TEX_SCALE, 0, 0, SHEET_TEX_SCALE, 0, 0);
     ctx.textBaseline = 'top';
     paintParchmentBackground(ctx, SHEET_W, totalH);
 
@@ -460,28 +468,28 @@ export function createScrollableSheetController(
     y = 84;
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#5a1e12';
-    ctx.font = `700 18px ${fontLabel}`;
+    ctx.fillStyle = '#4a150b';
+    ctx.font = `700 19px ${fontLabel}`;
     ctx.fillText('CHARACTER RECORD', SHEET_W / 2, y);
     y += 34;
 
-    ctx.fillStyle = '#140b04';
+    ctx.fillStyle = '#0e0602';
     ctx.font = `700 62px ${fontDisplay}`;
     ctx.fillText(profile.name.toUpperCase(), SHEET_W / 2, y);
     y += 68;
 
-    ctx.fillStyle = '#40220e';
-    ctx.font = `600 26px ${fontDisplay}`;
+    ctx.fillStyle = '#2d1607';
+    ctx.font = `700 26px ${fontDisplay}`;
     ctx.fillText(profile.fullName, SHEET_W / 2, y);
     y += 36;
 
-    ctx.fillStyle = '#4b2007';
-    ctx.font = `700 17px ${fontLabel}`;
+    ctx.fillStyle = '#3a1604';
+    ctx.font = `700 18px ${fontLabel}`;
     ctx.fillText(profile.title.toUpperCase(), SHEET_W / 2, y);
     y += 28;
 
-    ctx.fillStyle = '#5c3b19';
-    ctx.font = `700 15px ${fontLabel}`;
+    ctx.fillStyle = '#45280d';
+    ctx.font = `700 16px ${fontLabel}`;
     ctx.fillText(`${profile.location} · ${profile.availability}`.toUpperCase(), SHEET_W / 2, y);
     y += 44;
 
@@ -491,11 +499,11 @@ export function createScrollableSheetController(
     ctx.textAlign = 'left';
 
     const drawSectionHeading = (title: string) => {
-      ctx.fillStyle = '#521b10';
-      ctx.font = `700 30px ${fontDisplay}`;
+      ctx.fillStyle = '#451209';
+      ctx.font = `700 31px ${fontDisplay}`;
       ctx.fillText(title, PAD_X, y);
       y += 36;
-      ctx.fillStyle = '#6f3a15';
+      ctx.fillStyle = '#5e2e0f';
       ctx.fillRect(PAD_X, y, CONTENT_W, 4);
       ctx.fillStyle = 'rgba(248, 218, 156, 0.58)';
       ctx.fillRect(PAD_X, y + 4, CONTENT_W, 2);
@@ -503,13 +511,13 @@ export function createScrollableSheetController(
     };
 
     drawSectionHeading('BACKGROUND');
-    ctx.fillStyle = '#1a0e06';
-    ctx.font = `500 28px ${fontDisplay}`;
+    ctx.fillStyle = '#120802';
+    ctx.font = `600 28px ${fontDisplay}`;
     y = drawWrappedText(ctx, profile.bio, PAD_X, y, CONTENT_W, 40) + 34;
 
     drawSectionHeading('CURRENT FOCUS');
-    ctx.fillStyle = '#1a0e06';
-    ctx.font = `500 28px ${fontDisplay}`;
+    ctx.fillStyle = '#120802';
+    ctx.font = `600 28px ${fontDisplay}`;
     y = drawWrappedText(ctx, profile.focus, PAD_X, y, CONTENT_W, 40) + 38;
 
     drawSectionHeading('SKILLS & PROFICIENCIES');
@@ -518,19 +526,19 @@ export function createScrollableSheetController(
       const lines = measureWrappedLines(ctx, group.items.join(' · '), CONTENT_W - 44);
       const cardH = 22 + 26 + lines.length * 34 + 20;
 
-      ctx.fillStyle = 'rgba(235, 193, 123, 0.72)';
+      ctx.fillStyle = 'rgba(235, 193, 123, 0.78)';
       ctx.fillRect(PAD_X, y, CONTENT_W, cardH);
-      ctx.strokeStyle = '#6f3a15';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#5e2e0f';
+      ctx.lineWidth = 3.2;
       ctx.strokeRect(PAD_X, y, CONTENT_W, cardH);
       ctx.fillStyle = 'rgba(248, 218, 156, 0.65)';
       ctx.fillRect(PAD_X + 3, y + 3, CONTENT_W - 6, 3);
 
-      ctx.fillStyle = '#66140f';
-      ctx.font = `700 16px ${fontLabel}`;
+      ctx.fillStyle = '#520e09';
+      ctx.font = `700 17px ${fontLabel}`;
       ctx.fillText(group.category.toUpperCase(), PAD_X + 22, y + 18);
 
-      ctx.fillStyle = '#1a0e06';
+      ctx.fillStyle = '#120802';
       ctx.font = `600 25px ${fontDisplay}`;
       for (let i = 0; i < lines.length; i++) {
         ctx.fillText(lines[i], PAD_X + 22, y + 48 + i * 34);
@@ -545,24 +553,24 @@ export function createScrollableSheetController(
     drawSectionHeading('CHRONICLE & EXPERIENCE');
     profile.experience.forEach((exp, idx) => {
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#180c05';
+      ctx.fillStyle = '#0e0602';
       ctx.font = `700 29px ${fontDisplay}`;
       ctx.fillText(exp.role, PAD_X, y);
 
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#66140f';
-      ctx.font = `700 15px ${fontLabel}`;
+      ctx.fillStyle = '#520e09';
+      ctx.font = `700 16px ${fontLabel}`;
       ctx.fillText(exp.period.toUpperCase(), PAD_X + CONTENT_W, y + 6);
 
       ctx.textAlign = 'left';
       y += 36;
-      ctx.fillStyle = '#4b2007';
-      ctx.font = `600 22px ${fontDisplay}`;
+      ctx.fillStyle = '#3a1604';
+      ctx.font = `700 22px ${fontDisplay}`;
       ctx.fillText(exp.org, PAD_X, y);
       y += 30;
 
-      ctx.fillStyle = '#201005';
-      ctx.font = `500 25px ${fontDisplay}`;
+      ctx.fillStyle = '#120802';
+      ctx.font = `600 25px ${fontDisplay}`;
       y = drawWrappedText(ctx, exp.summary, PAD_X, y, CONTENT_W, 35) + 18;
 
       if (idx < profile.experience.length - 1) {
@@ -578,25 +586,25 @@ export function createScrollableSheetController(
     drawSectionHeading('SEND A RAVEN · CONTACT');
     for (const link of profile.contact) {
       const cardH = 92;
-      ctx.fillStyle = 'rgba(235, 193, 123, 0.78)';
+      ctx.fillStyle = 'rgba(235, 193, 123, 0.82)';
       ctx.fillRect(PAD_X, y, CONTENT_W, cardH);
-      ctx.strokeStyle = '#6f3a15';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#5e2e0f';
+      ctx.lineWidth = 3.2;
       ctx.strokeRect(PAD_X, y, CONTENT_W, cardH);
       ctx.fillStyle = 'rgba(248, 218, 156, 0.72)';
       ctx.fillRect(PAD_X + 3, y + 3, CONTENT_W - 6, 3);
 
-      ctx.fillStyle = '#66140f';
-      ctx.font = `700 16px ${fontLabel}`;
+      ctx.fillStyle = '#520e09';
+      ctx.font = `700 17px ${fontLabel}`;
       ctx.fillText(link.label.toUpperCase(), PAD_X + 24, y + 18);
 
-      ctx.fillStyle = '#180c05';
-      ctx.font = `600 24px ${fontMono}`;
+      ctx.fillStyle = '#0e0602';
+      ctx.font = `700 24px ${fontMono}`;
       ctx.fillText(link.value, PAD_X + 24, y + 48);
 
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#66140f';
-      ctx.font = `700 14px ${fontLabel}`;
+      ctx.fillStyle = '#520e09';
+      ctx.font = `700 16px ${fontLabel}`;
       ctx.fillText('OPEN ↗', PAD_X + CONTENT_W - 22, y + 20);
       ctx.textAlign = 'left';
 

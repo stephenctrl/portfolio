@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterDescribedProjects, hasDescription, normalizeGithubRepos } from './repos';
+import {
+  filterDescribedProjects,
+  hasDescription,
+  haveReposChanged,
+  mergeRepoSnapshots,
+  normalizeGithubRepos,
+} from './repos';
 
 test('hasDescription rejects empty, whitespace, and null descriptions', () => {
   assert.equal(hasDescription({ description: null }), false);
@@ -66,3 +72,36 @@ test('normalizeGithubRepos filters forks and undescribed repos and trims fields'
   assert.equal(normalized[0].stars, 3);
   assert.equal(normalized[0].size_kb, 4885);
 });
+
+test('mergeRepoSnapshots preserves local preview metadata and haveReposChanged skips identical arrays', () => {
+  const local = [
+    {
+      name: 'roadmap',
+      description: 'Roadmap tracker',
+      url: 'https://github.com/stephenctrl/roadmap',
+      homepage: 'https://roadmap-one-xi.vercel.app',
+      created_at: '2026-12-05T06:42:44Z',
+      updated_at: '2026-12-20T13:29:36Z',
+      language: 'TypeScript',
+      stars: 0,
+      forks: 0,
+      preview_image: '/previews/roadmap.webp',
+      preview_source: 'live_capture' as const,
+    },
+  ];
+  const freshSame = [
+    {
+      ...local[0],
+      preview_image: undefined,
+      preview_source: undefined,
+    },
+  ];
+  const merged = mergeRepoSnapshots(local, freshSame);
+  assert.equal(merged[0].preview_image, '/previews/roadmap.webp');
+  assert.equal(merged[0].preview_source, 'live_capture');
+  assert.equal(haveReposChanged(local, merged), false);
+
+  const freshUpdated = [{ ...merged[0], stars: 5 }];
+  assert.equal(haveReposChanged(local, freshUpdated), true);
+});
+

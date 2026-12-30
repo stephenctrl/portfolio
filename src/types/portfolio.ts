@@ -27,6 +27,8 @@ export interface ProjectRepo {
   license?: string | null;
   size_kb?: number;
   archived?: boolean;
+  preview_image?: string | null;
+  preview_source?: 'repo_file' | 'homepage_og' | 'live_capture' | 'github_og' | 'none';
 }
 
 export interface VectorCoord {

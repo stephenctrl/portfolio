@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CertificationBadge, ProfileData, VectorCoord } from '../types/portfolio';
+import type { CertificationBadge, ProfileData, ProjectRepo, VectorCoord } from '../types/portfolio';
 import {
   createBannerTexture,
   createDetailedWoodTexture,
@@ -12,6 +12,14 @@ import {
   buildInteractiveCvBook,
   type InteractiveCvBook,
 } from './cvBook3D';
+import {
+  createChestBadgesController,
+  type ChestBadgesController,
+} from './chestBadges3D';
+import {
+  createDiceStageController,
+  type DiceStageController,
+} from './diceStage3D';
 import {
   createScrollableSheetController,
   type ScrollableSheetController,
@@ -51,13 +59,16 @@ export interface TabletopWorld {
   sheetController: ScrollableSheetController;
   sheetHitBox: THREE.Mesh;
   sheetHighlight: THREE.Mesh;
+  chestGroup: THREE.Group;
   chestHitBox: THREE.Mesh;
   chestHighlight: THREE.Mesh;
   chestLidPivot: THREE.Group;
   chestBadgesGroup: THREE.Group;
+  chestBadges: ChestBadgesController;
   chestGlowLight: THREE.PointLight;
   cvBook: InteractiveCvBook;
   diceActors: DiceActor[];
+  diceStage: DiceStageController;
   diceHitBox: THREE.Mesh;
   diceHighlight: THREE.Mesh;
   vectorReticle: THREE.Group;
@@ -236,7 +247,8 @@ export function buildTabletopWorld(
   profile: ProfileData,
   certifications: CertificationBadge[],
   repoCount: number,
-  maxAnisotropy = 4
+  maxAnisotropy = 4,
+  initialProjects: ProjectRepo[] = []
 ): TabletopWorld {
   const root = new THREE.Group();
   const metrics = computeMapMetrics(repoCount);
@@ -377,13 +389,17 @@ export function buildTabletopWorld(
   );
 
   // 8. Pure-Voxel Static Tabletop Props (candle, tankard) + interactive dice!
-  const { diceActors, diceHitBox, diceHighlight } = buildVoxelTableProps(root, metrics);
+  const { diceActors, diceStage, diceHitBox, diceHighlight } = buildVoxelTableProps(
+    root,
+    metrics,
+    maxAnisotropy
+  );
 
   // 8b. Interactive 3D Leather-Bound Portfolio & CV Book on the right tabletop!
   const cvBook = buildInteractiveCvBook(
     root,
     profile,
-    [],
+    initialProjects,
     certifications,
     metrics.bookX,
     metrics.bookZ,
@@ -391,14 +407,16 @@ export function buildTabletopWorld(
     maxAnisotropy
   );
 
-  // 9. Articulated Mini Voxel Treasure Chest containing 3D Certification Badges!
+  // 9. Articulated Mini Voxel Treasure Chest containing floating 3D Certification Badges!
   const {
+    chestGroup,
     chestHitBox,
     chestHighlight,
     chestLidPivot,
     chestBadgesGroup,
+    chestBadges,
     chestGlowLight,
-  } = buildVoxelTreasureChest(root, certifications, chestX, chestZ);
+  } = buildVoxelTreasureChest(root, certifications, chestX, chestZ, maxAnisotropy);
 
   return {
     root,
@@ -407,13 +425,16 @@ export function buildTabletopWorld(
     sheetController,
     sheetHitBox,
     sheetHighlight,
+    chestGroup,
     chestHitBox,
     chestHighlight,
     chestLidPivot,
     chestBadgesGroup,
+    chestBadges,
     chestGlowLight,
     cvBook,
     diceActors,
+    diceStage,
     diceHitBox,
     diceHighlight,
     vectorReticle,
@@ -1151,9 +1172,10 @@ function buildStatSheetEasel(
     new THREE.PlaneGeometry(3.92, 5.12),
     new THREE.MeshStandardMaterial({
       map: sheetController.contentTexture,
-      color: 0xf4ead6,
-      roughness: 0.97,
+      color: 0xf6eedf,
+      roughness: 1.0,
       metalness: 0.0,
+      envMapIntensity: 0.04,
     })
   );
   sheetFront.position.set(0, boardH / 2 + 0.08, 0.032);
@@ -1165,9 +1187,10 @@ function buildStatSheetEasel(
     new THREE.PlaneGeometry(3.92, 5.12),
     new THREE.MeshStandardMaterial({
       map: sheetController.frameTexture,
-      color: 0xf4ead6,
-      roughness: 0.97,
+      color: 0xf6eedf,
+      roughness: 1.0,
       metalness: 0.0,
+      envMapIntensity: 0.04,
       transparent: true,
       depthWrite: false,
     })
@@ -1250,8 +1273,14 @@ function buildStatSheetEasel(
 // Pure-voxel static tabletop props (candle, tome, tankard) + interactive tumbling dice!
 function buildVoxelTableProps(
   root: THREE.Group,
-  metrics: MapMetrics
-): { diceActors: DiceActor[]; diceHitBox: THREE.Mesh; diceHighlight: THREE.Mesh } {
+  metrics: MapMetrics,
+  maxAnisotropy: number
+): {
+  diceActors: DiceActor[];
+  diceStage: DiceStageController;
+  diceHitBox: THREE.Mesh;
+  diceHighlight: THREE.Mesh;
+} {
   const { width, centerX, centerZ, depth, diceX, diceZ } = metrics;
   const rightEdge = centerX + width / 2;
 
@@ -1391,46 +1420,10 @@ function buildVoxelTableProps(
   mug.rotation.y = -0.5;
   root.add(mug);
 
-  return { diceActors, diceHitBox, diceHighlight };
-}
+  const diceStage = createDiceStageController(diceX, diceZ, maxAnisotropy);
+  root.add(diceStage.group);
 
-function buildTinyVoxelBadge(badge: CertificationBadge): THREE.Group {
-  const vg = new VoxelGrid();
-  const primary = new THREE.Color(badge.primaryColor).getHex();
-  const accent = new THREE.Color(badge.accentColor).getHex();
-
-  if (badge.shape === 'shield') {
-    vg.fillBox(-2, 1, 0, 2, 4, 0, accent, 'metal');
-    vg.fillBox(-1, 0, 0, 1, 3, 0, primary, 'matte');
-    vg.set(0, -1, 0, accent, 'metal');
-    vg.set(0, 2, 1, 0xfef08a, 'emissive');
-  } else if (badge.shape === 'gem') {
-    vg.fillBox(-1, 1, 0, 1, 3, 0, primary, 'metal');
-    vg.set(0, 4, 0, accent, 'emissive');
-    vg.set(0, 0, 0, accent, 'emissive');
-    vg.set(-2, 2, 0, accent, 'metal');
-    vg.set(2, 2, 0, accent, 'metal');
-  } else if (badge.shape === 'star') {
-    vg.fillBox(-1, 1, 0, 1, 3, 0, accent, 'metal');
-    vg.set(0, 4, 0, accent, 'emissive');
-    vg.set(0, 0, 0, accent, 'metal');
-    vg.set(-2, 2, 0, accent, 'metal');
-    vg.set(2, 2, 0, accent, 'metal');
-    vg.set(0, 2, 1, primary, 'emissive');
-  } else if (badge.shape === 'compass') {
-    vg.fillBox(-2, 1, 0, 2, 3, 0, primary, 'matte');
-    vg.fillBox(-1, 0, 0, 1, 4, 0, primary, 'matte');
-    vg.set(0, 2, 1, accent, 'emissive');
-    vg.set(0, 4, 0, accent, 'metal');
-    vg.set(0, 0, 0, accent, 'metal');
-    vg.set(-2, 2, 0, accent, 'metal');
-    vg.set(2, 2, 0, accent, 'metal');
-  } else {
-    vg.fillBox(-2, 1, 0, 2, 3, 0, primary, 'matte');
-    vg.fillBox(-1, 0, 0, 1, 4, 0, primary, 'matte');
-    vg.fillBox(-1, 1, 1, 1, 3, 1, accent, 'metal');
-  }
-  return vg.buildGroup({ voxelSize: 0.088, castShadow: true, receiveShadow: false });
+  return { diceActors, diceStage, diceHitBox, diceHighlight };
 }
 
 // Pure-voxel oak, iron & gold mini treasure chest containing nested 3D certification badges!
@@ -1438,12 +1431,15 @@ function buildVoxelTreasureChest(
   root: THREE.Group,
   certifications: CertificationBadge[],
   posX: number,
-  posZ: number
+  posZ: number,
+  maxAnisotropy: number
 ): {
+  chestGroup: THREE.Group;
   chestHitBox: THREE.Mesh;
   chestHighlight: THREE.Mesh;
   chestLidPivot: THREE.Group;
   chestBadgesGroup: THREE.Group;
+  chestBadges: ChestBadgesController;
   chestGlowLight: THREE.PointLight;
 } {
   const chestGroup = new THREE.Group();
@@ -1506,23 +1502,14 @@ function buildVoxelTreasureChest(
   lidPivot.add(lidMesh);
   chestGroup.add(lidPivot);
 
-  // Nested 3D voxel certification badges inside the chest (rise cleanly when lid opens!)
-  const chestBadgesGroup = new THREE.Group();
-  chestBadgesGroup.position.set(0, 0.38, 0);
-  const visibleBadges = certifications.slice(0, 5);
-  visibleBadges.forEach((badge, idx) => {
-    const bm = buildTinyVoxelBadge(badge);
-    const spread = (idx - (visibleBadges.length - 1) / 2) * 0.42;
-    const arcZ = Math.abs(idx - (visibleBadges.length - 1) / 2) * 0.06;
-    bm.position.set(spread, 0, arcZ);
-    bm.rotation.y = (idx - (visibleBadges.length - 1) / 2) * -0.18;
-    chestBadgesGroup.add(bm);
-  });
+  // Floating interactive 3D gem & shield certification badges inside the chest!
+  const chestBadges = createChestBadgesController(certifications, maxAnisotropy);
+  const chestBadgesGroup = chestBadges.group;
   chestGroup.add(chestBadgesGroup);
 
   // Soft warm treasure light inside chest (0 when closed, lights up when opened!)
-  const chestGlowLight = new THREE.PointLight(0xffcf6e, 0, 8, 1.4);
-  chestGlowLight.position.set(0, 1.2, 0.2);
+  const chestGlowLight = new THREE.PointLight(0xffcf6e, 0, 9.5, 1.35);
+  chestGlowLight.position.set(0, 1.35, 0.2);
   chestGroup.add(chestGlowLight);
 
   // Pixel hover highlight plate underneath chest
@@ -1548,5 +1535,13 @@ function buildVoxelTreasureChest(
   chestGroup.add(chestHitBox);
 
   root.add(chestGroup);
-  return { chestHitBox, chestHighlight, chestLidPivot: lidPivot, chestBadgesGroup, chestGlowLight };
+  return {
+    chestGroup,
+    chestHitBox,
+    chestHighlight,
+    chestLidPivot: lidPivot,
+    chestBadgesGroup,
+    chestBadges,
+    chestGlowLight,
+  };
 }

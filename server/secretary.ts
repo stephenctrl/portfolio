@@ -30,6 +30,10 @@ const MODEL_NAME = 'gemini-helium';
 let cachedProjects: ProjectRepo[] | null = null;
 let sharedClient: GoogleGenAI | null = null;
 
+export function isSecretaryConfigured(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY?.trim());
+}
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;

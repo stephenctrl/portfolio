@@ -59,3 +59,45 @@ export function normalizeGithubRepos(data: unknown, limit = 12): ProjectRepo[] {
       archived: Boolean(r.archived),
     }));
 }
+
+export function mergeRepoSnapshots(
+  existing: readonly ProjectRepo[],
+  fresh: readonly ProjectRepo[]
+): ProjectRepo[] {
+  const existingByName = new Map(existing.map((r) => [r.name, r]));
+  return fresh.map((repo) => {
+    const prev = existingByName.get(repo.name);
+    if (!prev) return repo;
+    return {
+      ...repo,
+      preview_image: repo.preview_image ?? prev.preview_image ?? null,
+      preview_source: repo.preview_source ?? prev.preview_source ?? 'none',
+    };
+  });
+}
+
+export function haveReposChanged(
+  a: readonly ProjectRepo[],
+  b: readonly ProjectRepo[]
+): boolean {
+  if (a.length !== b.length) return true;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.name !== y.name ||
+      x.description !== y.description ||
+      x.homepage !== y.homepage ||
+      x.updated_at !== y.updated_at ||
+      x.language !== y.language ||
+      x.stars !== y.stars ||
+      x.forks !== y.forks ||
+      x.preview_image !== y.preview_image ||
+      x.preview_source !== y.preview_source
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+

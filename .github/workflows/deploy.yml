@@ -52,15 +52,15 @@ jobs:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: npx --yes tsx scripts/fetch-repos.ts
 
-      - name: Commit updated projects snapshot
+      - name: Commit updated projects snapshot and previews
         run: |
-          if git diff --quiet src/data/projects.json; then
-            echo "No repository snapshot changes to commit."
+          if git diff --quiet src/data/projects.json public/previews && [ -z "$(git ls-files --others --exclude-standard public/previews)" ]; then
+            echo "No repository snapshot or preview changes to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/data/projects.json
-          git commit -m "chore: sync GitHub repositories snapshot"
+          git add src/data/projects.json public/previews
+          git commit -m "chore: sync GitHub repositories snapshot and previews"
           git push
 

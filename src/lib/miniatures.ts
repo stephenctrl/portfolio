@@ -459,6 +459,7 @@ export interface BuiltMiniature {
   hitBox: THREE.Mesh;
   archetype: PieceArchetype;
   baseRing: THREE.Mesh;
+  nameplate: THREE.Sprite;
 }
 
 export function createMiniaturePiece(
@@ -519,16 +520,23 @@ export function createMiniaturePiece(
   });
   group.add(voxelModel);
 
-  // Crisp pixel nameplate plaque mounted at front of stepped plinth
-  const plaque = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.84, 0.17),
-    new THREE.MeshBasicMaterial({
-      map: createDetailedNameplateTexture(repo.name, meta.colorHex),
-    })
-  );
-  plaque.position.set(0, 0.12, 0.57);
-  plaque.rotation.x = -0.32;
-  group.add(plaque);
+  // Elevated camera-facing nameplate sprite floating clearly above head & trees!
+  const modelBounds = new THREE.Box3().setFromObject(voxelModel);
+  const topY = Number.isFinite(modelBounds.max.y) ? modelBounds.max.y : 1.5;
+  const isLive = Boolean(repo.homepage && /^https?:\/\//i.test(repo.homepage));
+  const nameplateTex = createDetailedNameplateTexture(repo.name, meta.colorHex, isLive);
+  const nameplateMat = new THREE.SpriteMaterial({
+    map: nameplateTex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const nameplate = new THREE.Sprite(nameplateMat);
+  nameplate.position.set(0, topY + 0.34, 0);
+  nameplate.scale.set(1.26, 0.25, 1);
+  nameplate.renderOrder = 14;
+  group.add(nameplate);
 
   // Square pixelated selection frame (NO smooth circle!)
   const ringShape = new THREE.Shape();
@@ -560,13 +568,13 @@ export function createMiniaturePiece(
   group.add(baseRing);
 
   const hitBox = new THREE.Mesh(
-    new THREE.BoxGeometry(1.18, 1.85, 1.18),
+    new THREE.BoxGeometry(1.18, Math.max(1.85, topY + 0.25), 1.18),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitBox.position.y = 0.92;
+  hitBox.position.y = Math.max(0.92, topY * 0.5);
   hitBox.layers.set(1);
   hitBox.userData = { type: 'piece', repoName: repo.name };
   group.add(hitBox);
 
-  return { group, hitBox, archetype, baseRing };
+  return { group, hitBox, archetype, baseRing, nameplate };
 }

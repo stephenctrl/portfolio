@@ -49,8 +49,8 @@ export interface InteractiveCvBook {
 
 const PAGE_PX_W = 768;
 const PAGE_PX_H = 1056;
-const PAGE_TEX_SCALE = 1.5; // 1152x1584 physical pixels -> razor-sharp serif & mono print
-const MARGIN_X = 66;
+const PAGE_TEX_SCALE = 2.0; // 1536x2112 physical pixels -> print-sharp serif, sans & mono text
+const MARGIN_X = 62;
 const INNER_W = PAGE_PX_W - MARGIN_X * 2;
 
 // Real 3D book dimensions (local resting space: book lays flat on XZ table, +Y facing up!)
@@ -66,8 +66,8 @@ export const BOOK_OPEN_SPAN_W = COVER_W * 2 + 0.08;
 export const BOOK_OPEN_SPAN_H = COVER_H;
 
 const FONT_SERIF = 'Georgia, "Times New Roman", serif';
-const FONT_SANS = '"Inter", "Helvetica Neue", Arial, sans-serif';
-const FONT_MONO = '"JetBrains Mono", monospace';
+const FONT_SANS = '"Inter", "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
+const FONT_MONO = '"JetBrains Mono", ui-monospace, "SFMono-Regular", monospace';
 
 function hash(x: number, y: number, seed = 7): number {
   const n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
@@ -96,81 +96,81 @@ function wrapText(
 }
 
 function paintBookPaper(ctx: CanvasRenderingContext2D, side: 'left' | 'right', pageNum: number, totalPages: number) {
-  ctx.fillStyle = '#ece2d0';
+  ctx.fillStyle = '#f3ead8';
   ctx.fillRect(0, 0, PAGE_PX_W, PAGE_PX_H);
 
-  // Subtle fine rag-paper grain
-  for (let i = 0; i < 650; i++) {
+  // Subtle fine rag-paper grain (low contrast so text stays crystal clear)
+  for (let i = 0; i < 420; i++) {
     const x = hash(i, 1, 11) * PAGE_PX_W;
     const y = hash(i, 2, 17) * PAGE_PX_H;
-    const w = 1 + hash(i, 3, 23) * 3;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(110, 90, 62, 0.06)' : 'rgba(255, 250, 240, 0.18)';
+    const w = 1 + hash(i, 3, 23) * 2.5;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(110, 90, 62, 0.035)' : 'rgba(255, 250, 240, 0.10)';
     ctx.fillRect(x, y, w, 1.5);
   }
 
   // Realistic soft inner-spine crease shadow gradient so pages feel curved into the binding
   if (side === 'left') {
-    const grad = ctx.createLinearGradient(PAGE_PX_W - 110, 0, PAGE_PX_W, 0);
+    const grad = ctx.createLinearGradient(PAGE_PX_W - 96, 0, PAGE_PX_W, 0);
     grad.addColorStop(0, 'rgba(32, 20, 12, 0)');
-    grad.addColorStop(0.65, 'rgba(32, 20, 12, 0.09)');
-    grad.addColorStop(1, 'rgba(20, 10, 5, 0.30)');
+    grad.addColorStop(0.65, 'rgba(32, 20, 12, 0.07)');
+    grad.addColorStop(1, 'rgba(20, 10, 5, 0.28)');
     ctx.fillStyle = grad;
-    ctx.fillRect(PAGE_PX_W - 110, 0, 110, PAGE_PX_H);
+    ctx.fillRect(PAGE_PX_W - 96, 0, 96, PAGE_PX_H);
 
-    const edge = ctx.createLinearGradient(0, 0, 26, 0);
-    edge.addColorStop(0, 'rgba(72, 54, 34, 0.18)');
+    const edge = ctx.createLinearGradient(0, 0, 22, 0);
+    edge.addColorStop(0, 'rgba(72, 54, 34, 0.16)');
     edge.addColorStop(1, 'rgba(72, 54, 34, 0)');
     ctx.fillStyle = edge;
-    ctx.fillRect(0, 0, 26, PAGE_PX_H);
+    ctx.fillRect(0, 0, 22, PAGE_PX_H);
   } else {
-    const grad = ctx.createLinearGradient(0, 0, 110, 0);
-    grad.addColorStop(0, 'rgba(20, 10, 5, 0.30)');
-    grad.addColorStop(0.35, 'rgba(32, 20, 12, 0.09)');
+    const grad = ctx.createLinearGradient(0, 0, 96, 0);
+    grad.addColorStop(0, 'rgba(20, 10, 5, 0.28)');
+    grad.addColorStop(0.35, 'rgba(32, 20, 12, 0.07)');
     grad.addColorStop(1, 'rgba(32, 20, 12, 0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 110, PAGE_PX_H);
+    ctx.fillRect(0, 0, 96, PAGE_PX_H);
 
-    const edge = ctx.createLinearGradient(PAGE_PX_W - 26, 0, PAGE_PX_W, 0);
+    const edge = ctx.createLinearGradient(PAGE_PX_W - 22, 0, PAGE_PX_W, 0);
     edge.addColorStop(0, 'rgba(72, 54, 34, 0)');
-    edge.addColorStop(1, 'rgba(72, 54, 34, 0.18)');
+    edge.addColorStop(1, 'rgba(72, 54, 34, 0.16)');
     ctx.fillStyle = edge;
-    ctx.fillRect(PAGE_PX_W - 26, 0, 26, PAGE_PX_H);
+    ctx.fillRect(PAGE_PX_W - 22, 0, 22, PAGE_PX_H);
   }
 
   // Fine bookrunning header line & page number footer
   if (pageNum > 1) {
     ctx.textBaseline = 'top';
-    ctx.font = `700 14px ${FONT_MONO}`;
-    ctx.fillStyle = '#261f1a';
+    ctx.font = `700 15px ${FONT_MONO}`;
+    ctx.fillStyle = '#1a130e';
     ctx.textAlign = side === 'left' ? 'left' : 'right';
     ctx.fillText(
       side === 'left' ? 'CURRICULUM VITAE' : 'MARC STEPHEN PANGAN',
       side === 'left' ? MARGIN_X : PAGE_PX_W - MARGIN_X,
       36
     );
-    ctx.fillStyle = '#9a8d78';
-    ctx.fillRect(MARGIN_X, 58, INNER_W, 2);
+    ctx.fillStyle = '#8b7d68';
+    ctx.fillRect(MARGIN_X, 60, INNER_W, 2);
   }
 
   // Subtle corner page-turn hint + page folio number
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#9a8d78';
+  ctx.fillStyle = '#8b7d68';
   ctx.fillRect(MARGIN_X, PAGE_PX_H - 68, INNER_W, 1.8);
-  ctx.font = `700 16px ${FONT_MONO}`;
-  ctx.fillStyle = '#241d17';
+  ctx.font = `700 17px ${FONT_MONO}`;
+  ctx.fillStyle = '#140e0a';
   ctx.textAlign = 'center';
   ctx.fillText(`${pageNum} / ${totalPages}`, PAGE_PX_W / 2, PAGE_PX_H - 44);
 
   if (side === 'left' && pageNum > 1) {
     ctx.textAlign = 'left';
-    ctx.font = `700 14px ${FONT_MONO}`;
-    ctx.fillStyle = '#4a0f0d';
+    ctx.font = `700 15px ${FONT_MONO}`;
+    ctx.fillStyle = '#5c1210';
     ctx.fillText('‹ PREV', MARGIN_X, PAGE_PX_H - 44);
   }
   if (side === 'right' && pageNum < totalPages) {
     ctx.textAlign = 'right';
-    ctx.font = `700 14px ${FONT_MONO}`;
-    ctx.fillStyle = '#4a0f0d';
+    ctx.font = `700 15px ${FONT_MONO}`;
+    ctx.fillStyle = '#5c1210';
     ctx.fillText('NEXT ›', PAGE_PX_W - MARGIN_X, PAGE_PX_H - 44);
   }
 
@@ -243,9 +243,9 @@ function buildPageTexture(
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.minFilter = THREE.LinearMipmapNearestFilter;
   texture.generateMipmaps = true;
-  texture.anisotropy = Math.min(4, maxAnisotropy);
+  texture.anisotropy = Math.min(8, maxAnisotropy);
   return { texture, hotspots };
 }
 
@@ -300,40 +300,40 @@ function buildAllPages(
     ctx.fillText(profile.monogram, cx, 153);
 
     ctx.textBaseline = 'top';
-    ctx.fillStyle = '#5a1412';
-    ctx.font = `700 15px ${FONT_MONO}`;
-    ctx.fillText('PORTFOLIO  &  CURRICULUM VITAE', cx, 224);
+    ctx.fillStyle = '#5c1210';
+    ctx.font = `700 17px ${FONT_MONO}`;
+    ctx.fillText('PORTFOLIO  &  CURRICULUM VITAE', cx, 222);
 
-    ctx.fillStyle = '#14100d';
+    ctx.fillStyle = '#0e0a07';
     ctx.font = `700 50px ${FONT_SERIF}`;
     const nameLines = wrapText(ctx, profile.fullName.toUpperCase(), INNER_W - 24);
-    nameLines.forEach((line, i) => ctx.fillText(line, cx, 272 + i * 56));
+    nameLines.forEach((line, i) => ctx.fillText(line, cx, 270 + i * 56));
 
-    const afterNameY = 272 + nameLines.length * 56 + 18;
-    ctx.fillStyle = '#a47d3c';
-    ctx.fillRect(cx - 56, afterNameY, 112, 2.5);
+    const afterNameY = 270 + nameLines.length * 56 + 18;
+    ctx.fillStyle = '#9c712c';
+    ctx.fillRect(cx - 56, afterNameY, 112, 3);
 
-    ctx.fillStyle = '#3f362f';
-    ctx.font = `600 23px ${FONT_SERIF}`;
+    ctx.fillStyle = '#1b140f';
+    ctx.font = `700 24px ${FONT_SERIF}`;
     const titleLines = wrapText(ctx, profile.title, INNER_W - 36);
     titleLines.forEach((line, i) => ctx.fillText(line, cx, afterNameY + 26 + i * 32));
 
     const metaY = afterNameY + 26 + titleLines.length * 32 + 16;
-    ctx.fillStyle = '#3f362f';
-    ctx.font = `700 15px ${FONT_MONO}`;
+    ctx.fillStyle = '#241b15';
+    ctx.font = `700 16px ${FONT_MONO}`;
     ctx.fillText(profile.location.toUpperCase(), cx, metaY);
-    ctx.fillText(profile.availability.toUpperCase(), cx, metaY + 24);
+    ctx.fillText(profile.availability.toUpperCase(), cx, metaY + 26);
 
-    ctx.fillStyle = '#14100d';
-    ctx.font = `500 20px ${FONT_SANS}`;
-    const bioLines = wrapText(ctx, profile.bio, INNER_W - 44);
-    bioLines.forEach((line, i) => ctx.fillText(line, cx, metaY + 82 + i * 30));
+    ctx.fillStyle = '#0f0b08';
+    ctx.font = `600 22px ${FONT_SANS}`;
+    const bioLines = wrapText(ctx, profile.bio, INNER_W - 36);
+    bioLines.forEach((line, i) => ctx.fillText(line, cx, metaY + 84 + i * 32));
 
     // Prominent Download CV button right inside Page 1
-    drawDownloadButton(ctx, cx - 180, PAGE_PX_H - 220, 360, 62, '↓  DOWNLOAD CV (PDF)', hs);
+    drawDownloadButton(ctx, cx - 184, PAGE_PX_H - 220, 368, 62, '↓  DOWNLOAD CV (PDF)', hs);
 
-    ctx.fillStyle = '#4a423b';
-    ctx.font = `600 13px ${FONT_MONO}`;
+    ctx.fillStyle = '#2b221b';
+    ctx.font = `700 14px ${FONT_MONO}`;
     ctx.fillText('CLICK RIGHT PAGE OR PRESS → TO TURN', cx, PAGE_PX_H - 134);
     ctx.textAlign = 'left';
   });
@@ -343,14 +343,14 @@ function buildAllPages(
     let y = 92;
     y = drawEditorialHeading(ctx, 'Executive Overview', y);
 
-    ctx.fillStyle = '#14100d';
-    ctx.font = `500 21px ${FONT_SANS}`;
+    ctx.fillStyle = '#0f0b08';
+    ctx.font = `600 22px ${FONT_SANS}`;
     for (const line of wrapText(ctx, profile.focus, INNER_W)) {
       ctx.fillText(line, MARGIN_X, y);
-      y += 32;
+      y += 33;
     }
 
-    y += 28;
+    y += 26;
     // Clean quick-facts ledger
     const facts = [
       { k: 'DISCIPLINE', v: profile.classLabel },
@@ -359,22 +359,22 @@ function buildAllPages(
       { k: 'PROJECTS', v: `${projects.length} Public Repositories` },
     ];
     for (const f of facts) {
-      ctx.fillStyle = '#e0d5c1';
-      ctx.fillRect(MARGIN_X, y, INNER_W, 50);
-      ctx.fillStyle = '#5a1412';
-      ctx.fillRect(MARGIN_X, y, 4.5, 50);
-      ctx.font = `700 13px ${FONT_MONO}`;
-      ctx.fillStyle = '#5a1412';
+      ctx.fillStyle = '#e5dac6';
+      ctx.fillRect(MARGIN_X, y, INNER_W, 52);
+      ctx.fillStyle = '#5c1210';
+      ctx.fillRect(MARGIN_X, y, 5, 52);
+      ctx.font = `700 14px ${FONT_MONO}`;
+      ctx.fillStyle = '#5c1210';
       ctx.fillText(f.k, MARGIN_X + 18, y + 18);
-      ctx.font = `600 18px ${FONT_SANS}`;
-      ctx.fillStyle = '#14100d';
+      ctx.font = `600 19px ${FONT_SANS}`;
+      ctx.fillStyle = '#0e0a07';
       ctx.textAlign = 'right';
       ctx.fillText(f.v, PAGE_PX_W - MARGIN_X - 18, y + 16);
       ctx.textAlign = 'left';
-      y += 60;
+      y += 62;
     }
 
-    y += 26;
+    y += 24;
     y = drawEditorialHeading(ctx, 'Contents', y);
 
     const tocEntries: Array<[string, string]> = [
@@ -386,16 +386,16 @@ function buildAllPages(
       ['Certifications & Contact', String(totalPages).padStart(2, '0')],
     ];
     for (const [label, num] of tocEntries) {
-      ctx.font = `600 19px ${FONT_SERIF}`;
-      ctx.fillStyle = '#14100d';
+      ctx.font = `600 20px ${FONT_SERIF}`;
+      ctx.fillStyle = '#0f0b08';
       ctx.fillText(label, MARGIN_X, y);
-      ctx.font = `700 16px ${FONT_MONO}`;
-      ctx.fillStyle = '#5a1412';
+      ctx.font = `700 17px ${FONT_MONO}`;
+      ctx.fillStyle = '#5c1210';
       ctx.textAlign = 'right';
       ctx.fillText(num, PAGE_PX_W - MARGIN_X, y + 2);
       ctx.textAlign = 'left';
-      y += 40;
-      ctx.fillStyle = '#b7ab98';
+      y += 42;
+      ctx.fillStyle = '#9e907a';
       ctx.fillRect(MARGIN_X, y - 10, INNER_W, 1.5);
     }
   });
@@ -406,33 +406,33 @@ function buildAllPages(
     y = drawEditorialHeading(ctx, 'Education & Experience', y);
 
     profile.experience.forEach((exp, idx) => {
-      ctx.fillStyle = '#5a1412';
-      ctx.font = `700 14px ${FONT_MONO}`;
+      ctx.fillStyle = '#5c1210';
+      ctx.font = `700 15px ${FONT_MONO}`;
       ctx.fillText(exp.period.toUpperCase(), MARGIN_X, y);
       y += 28;
 
-      ctx.fillStyle = '#14100d';
+      ctx.fillStyle = '#0e0a07';
       ctx.font = `700 28px ${FONT_SERIF}`;
       for (const line of wrapText(ctx, exp.role, INNER_W)) {
         ctx.fillText(line, MARGIN_X, y);
         y += 34;
       }
 
-      ctx.fillStyle = '#3f362f';
-      ctx.font = `600 20px ${FONT_SANS}`;
+      ctx.fillStyle = '#241b15';
+      ctx.font = `700 21px ${FONT_SANS}`;
       ctx.fillText(exp.org, MARGIN_X, y + 2);
       y += 36;
 
-      ctx.fillStyle = '#17120e';
-      ctx.font = `500 20px ${FONT_SANS}`;
+      ctx.fillStyle = '#0f0b08';
+      ctx.font = `600 21px ${FONT_SANS}`;
       for (const line of wrapText(ctx, exp.summary, INNER_W)) {
         ctx.fillText(line, MARGIN_X, y);
-        y += 31;
+        y += 32;
       }
 
       if (idx < profile.experience.length - 1) {
         y += 24;
-        ctx.fillStyle = '#b7ab98';
+        ctx.fillStyle = '#9e907a';
         ctx.fillRect(MARGIN_X, y, INNER_W, 1.5);
         y += 32;
       }
@@ -446,13 +446,13 @@ function buildAllPages(
       'Performance-first interfaces that stay fast on everyday hardware.',
     ];
     for (const p of principles) {
-      ctx.fillStyle = '#5a1412';
+      ctx.fillStyle = '#5c1210';
       ctx.fillRect(MARGIN_X, y + 10, 8, 8);
-      ctx.fillStyle = '#17120e';
-      ctx.font = `500 19px ${FONT_SANS}`;
+      ctx.fillStyle = '#0f0b08';
+      ctx.font = `600 20px ${FONT_SANS}`;
       for (const line of wrapText(ctx, p, INNER_W - 24)) {
         ctx.fillText(line, MARGIN_X + 22, y);
-        y += 28;
+        y += 29;
       }
       y += 14;
     }
@@ -464,16 +464,16 @@ function buildAllPages(
     y = drawEditorialHeading(ctx, 'Technical Skills', y);
 
     for (const group of profile.skillGroups) {
-      ctx.fillStyle = '#e0d5c1';
+      ctx.fillStyle = '#e5dac6';
       ctx.fillRect(MARGIN_X, y, INNER_W, 128);
-      ctx.fillStyle = '#5a1412';
+      ctx.fillStyle = '#5c1210';
       ctx.fillRect(MARGIN_X, y, 5, 128);
 
-      ctx.fillStyle = '#5a1412';
-      ctx.font = `700 14px ${FONT_MONO}`;
+      ctx.fillStyle = '#5c1210';
+      ctx.font = `700 15px ${FONT_MONO}`;
       ctx.fillText(group.category.toUpperCase(), MARGIN_X + 22, y + 20);
 
-      ctx.fillStyle = '#14100d';
+      ctx.fillStyle = '#0e0a07';
       ctx.font = `600 22px ${FONT_SANS}`;
       const lines = wrapText(ctx, group.items.join('  ·  '), INNER_W - 44);
       lines.forEach((line, i) => ctx.fillText(line, MARGIN_X + 22, y + 54 + i * 30));
@@ -492,20 +492,20 @@ function buildAllPages(
       const sorted = Array.from(langCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
       const maxCount = Math.max(1, sorted[0][1]);
       for (const [lang, count] of sorted) {
-        ctx.fillStyle = '#14100d';
-        ctx.font = `600 17px ${FONT_SANS}`;
+        ctx.fillStyle = '#0e0a07';
+        ctx.font = `600 19px ${FONT_SANS}`;
         ctx.fillText(lang, MARGIN_X, y);
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#4a423b';
-        ctx.font = `700 15px ${FONT_MONO}`;
+        ctx.fillStyle = '#241b15';
+        ctx.font = `700 16px ${FONT_MONO}`;
         ctx.fillText(`${count} ${count === 1 ? 'repo' : 'repos'}`, PAGE_PX_W - MARGIN_X, y + 2);
         ctx.textAlign = 'left';
 
-        ctx.fillStyle = '#cfc4b0';
-        ctx.fillRect(MARGIN_X, y + 28, INNER_W, 9);
-        ctx.fillStyle = '#5a1412';
-        ctx.fillRect(MARGIN_X, y + 28, Math.round((count / maxCount) * INNER_W), 9);
-        y += 56;
+        ctx.fillStyle = '#cec0aa';
+        ctx.fillRect(MARGIN_X, y + 30, INNER_W, 9);
+        ctx.fillStyle = '#5c1210';
+        ctx.fillRect(MARGIN_X, y + 30, Math.round((count / maxCount) * INNER_W), 9);
+        y += 58;
       }
     }
   });
@@ -522,8 +522,8 @@ function buildAllPages(
       );
 
       if (slice.length === 0) {
-        ctx.fillStyle = '#3f362f';
-        ctx.font = `500 20px ${FONT_SANS}`;
+        ctx.fillStyle = '#241b15';
+        ctx.font = `600 21px ${FONT_SANS}`;
         ctx.fillText('Public GitHub projects will appear here once synced.', MARGIN_X, y);
         return;
       }
@@ -532,12 +532,12 @@ function buildAllPages(
         const cardTop = y;
         const cardH = 356;
 
-        ctx.fillStyle = '#f2eadb';
+        ctx.fillStyle = '#f8f2e4';
         ctx.fillRect(MARGIN_X, cardTop, INNER_W, cardH);
-        ctx.strokeStyle = '#9a8d78';
+        ctx.strokeStyle = '#8b7d68';
         ctx.lineWidth = 2.2;
         ctx.strokeRect(MARGIN_X, cardTop, INNER_W, cardH);
-        ctx.fillStyle = '#4a0f0d';
+        ctx.fillStyle = '#5c1210';
         ctx.fillRect(MARGIN_X, cardTop, INNER_W, 5.5);
 
         const year = Number.isFinite(Date.parse(repo.created_at))
@@ -545,15 +545,15 @@ function buildAllPages(
           : '';
         const meta = [repo.language || 'Project', year].filter(Boolean).join(' · ');
 
-        ctx.fillStyle = '#4a0f0d';
-        ctx.font = `700 14px ${FONT_MONO}`;
+        ctx.fillStyle = '#5c1210';
+        ctx.font = `700 15px ${FONT_MONO}`;
         ctx.fillText(`PROJECT ${String(p * 2 + i + 1).padStart(2, '0')}`, MARGIN_X + 24, cardTop + 26);
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#261f1a';
+        ctx.fillStyle = '#1b140f';
         ctx.fillText(meta.toUpperCase(), PAGE_PX_W - MARGIN_X - 24, cardTop + 26);
         ctx.textAlign = 'left';
 
-        ctx.fillStyle = '#0d0a08';
+        ctx.fillStyle = '#0d0906';
         ctx.font = `700 31px ${FONT_SERIF}`;
         const titleLines = wrapText(ctx, repo.name, INNER_W - 48).slice(0, 2);
         titleLines.forEach((line, li) => {
@@ -561,20 +561,20 @@ function buildAllPages(
         });
 
         const descY = cardTop + 56 + titleLines.length * 34 + 14;
-        ctx.fillStyle = '#120e0b';
-        ctx.font = `600 19px ${FONT_SANS}`;
+        ctx.fillStyle = '#0f0b08';
+        ctx.font = `600 20px ${FONT_SANS}`;
         const descLines = wrapText(
           ctx,
           repo.description || 'Public repository maintained on GitHub.',
           INNER_W - 48
         ).slice(0, 4);
         descLines.forEach((line, li) => {
-          ctx.fillText(line, MARGIN_X + 24, descY + li * 28);
+          ctx.fillText(line, MARGIN_X + 24, descY + li * 29);
         });
 
         if (repo.topics && repo.topics.length > 0) {
           const topicStr = repo.topics.slice(0, 4).join('  ·  ');
-          ctx.fillStyle = '#261f1a';
+          ctx.fillStyle = '#1b140f';
           ctx.font = `700 14px ${FONT_MONO}`;
           ctx.fillText(topicStr, MARGIN_X + 24, cardTop + cardH - 90);
         }
@@ -584,13 +584,13 @@ function buildAllPages(
         const btnY = cardTop + cardH - 58;
         const btnW = 248;
         const btnH = 38;
-        ctx.fillStyle = '#ddd0b8';
+        ctx.fillStyle = '#e0d3bc';
         ctx.fillRect(btnX, btnY, btnW, btnH);
-        ctx.strokeStyle = '#4a0f0d';
+        ctx.strokeStyle = '#5c1210';
         ctx.lineWidth = 2.4;
         ctx.strokeRect(btnX, btnY, btnW, btnH);
-        ctx.fillStyle = '#4a0f0d';
-        ctx.font = `700 14px ${FONT_MONO}`;
+        ctx.fillStyle = '#5c1210';
+        ctx.font = `700 15px ${FONT_MONO}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('VIEW ON GITHUB ↗', btnX + btnW / 2, btnY + btnH / 2);
@@ -610,7 +610,7 @@ function buildAllPages(
           ctx.fillStyle = '#241b17';
           ctx.fillRect(lx, btnY, lw, btnH);
           ctx.fillStyle = '#f8f2e6';
-          ctx.font = `700 13px ${FONT_MONO}`;
+          ctx.font = `700 14px ${FONT_MONO}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText('LIVE DEMO ↗', lx + lw / 2, btnY + btnH / 2);
@@ -635,15 +635,15 @@ function buildAllPages(
     pushPage((ctx) => {
       let y = 92;
       y = drawEditorialHeading(ctx, 'Notes & Archive', y);
-      ctx.fillStyle = '#2b241f';
-      ctx.font = `500 20px ${FONT_SERIF}`;
+      ctx.fillStyle = '#0f0b08';
+      ctx.font = `600 21px ${FONT_SERIF}`;
       for (const line of wrapText(
         ctx,
         'This portfolio book syncs automatically with public repositories on GitHub. Additional project write-ups and verified credentials will be added directly to future editions.',
         INNER_W
       )) {
         ctx.fillText(line, MARGIN_X, y);
-        y += 32;
+        y += 33;
       }
     });
   }
@@ -654,23 +654,23 @@ function buildAllPages(
     y = drawEditorialHeading(ctx, 'Certifications (Planned)', y);
 
     for (const cert of certifications) {
-      ctx.fillStyle = '#e0d5c1';
-      ctx.fillRect(MARGIN_X, y, INNER_W, 82);
-      ctx.fillStyle = '#a47d3c';
-      ctx.fillRect(MARGIN_X, y, 5, 82);
+      ctx.fillStyle = '#e5dac6';
+      ctx.fillRect(MARGIN_X, y, INNER_W, 84);
+      ctx.fillStyle = '#9c712c';
+      ctx.fillRect(MARGIN_X, y, 5, 84);
 
-      ctx.fillStyle = '#14100d';
-      ctx.font = `700 21px ${FONT_SERIF}`;
+      ctx.fillStyle = '#0e0a07';
+      ctx.font = `700 22px ${FONT_SERIF}`;
       ctx.fillText(cert.title, MARGIN_X + 20, y + 18);
 
-      ctx.fillStyle = '#4a423b';
-      ctx.font = `700 13px ${FONT_MONO}`;
+      ctx.fillStyle = '#241b15';
+      ctx.font = `700 14px ${FONT_MONO}`;
       ctx.textAlign = 'right';
       ctx.fillText(cert.status === 'planned' ? 'PLANNED' : cert.date.toUpperCase(), PAGE_PX_W - MARGIN_X - 18, y + 22);
       ctx.textAlign = 'left';
 
-      ctx.fillStyle = '#3f362f';
-      ctx.font = `500 16px ${FONT_SANS}`;
+      ctx.fillStyle = '#241b15';
+      ctx.font = `600 18px ${FONT_SANS}`;
       ctx.fillText(cert.issuer, MARGIN_X + 20, y + 48);
       y += 98;
     }
@@ -679,24 +679,24 @@ function buildAllPages(
     y = drawEditorialHeading(ctx, 'Contact & Links', y);
 
     for (const link of profile.contact) {
-      const ch = 76;
-      ctx.fillStyle = '#f2eadb';
+      const ch = 78;
+      ctx.fillStyle = '#f8f2e4';
       ctx.fillRect(MARGIN_X, y, INNER_W, ch);
-      ctx.strokeStyle = '#b7ab98';
+      ctx.strokeStyle = '#9e907a';
       ctx.lineWidth = 2;
       ctx.strokeRect(MARGIN_X, y, INNER_W, ch);
 
-      ctx.fillStyle = '#5a1412';
-      ctx.font = `700 13px ${FONT_MONO}`;
+      ctx.fillStyle = '#5c1210';
+      ctx.font = `700 14px ${FONT_MONO}`;
       ctx.fillText(link.label.toUpperCase(), MARGIN_X + 20, y + 16);
 
-      ctx.fillStyle = '#14100d';
-      ctx.font = `600 19px ${FONT_MONO}`;
+      ctx.fillStyle = '#0e0a07';
+      ctx.font = `600 20px ${FONT_MONO}`;
       ctx.fillText(link.value, MARGIN_X + 20, y + 40);
 
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#5a1412';
-      ctx.font = `700 13px ${FONT_MONO}`;
+      ctx.fillStyle = '#5c1210';
+      ctx.font = `700 14px ${FONT_MONO}`;
       ctx.fillText('OPEN ↗', PAGE_PX_W - MARGIN_X - 18, y + 18);
       ctx.textAlign = 'left';
 
@@ -711,8 +711,8 @@ function buildAllPages(
       y += ch + 16;
     }
 
-    y += 28;
-    drawDownloadButton(ctx, PAGE_PX_W / 2 - 190, y, 380, 64, '↓  DOWNLOAD FULL CV (PDF)', hs);
+    y += 26;
+    drawDownloadButton(ctx, PAGE_PX_W / 2 - 194, y, 388, 64, '↓  DOWNLOAD FULL CV (PDF)', hs);
   });
 
   return built;
@@ -918,16 +918,13 @@ export function buildInteractiveCvBook(
   let pages: BuiltBookPage[] = buildAllPages(profile, projects, certifications, maxAnisotropy);
   const blankFallback = buildPageTexture(() => {}, 'left', 1, 1, maxAnisotropy);
 
-  const rightPageMat = new THREE.MeshStandardMaterial({
+  const rightPageMat = new THREE.MeshBasicMaterial({
     map: pages[1]?.texture ?? blankFallback.texture,
-    roughness: 0.99,
-    metalness: 0.0,
-    color: 0xc2b7a2,
+    toneMapped: false,
   });
   const rightPageMesh = new THREE.Mesh(new THREE.PlaneGeometry(BOOK_PAGE_W, BOOK_PAGE_H), rightPageMat);
   rightPageMesh.position.set(BOOK_PAGE_W / 2 + 0.015, COVER_T + BLOCK_T + 0.005, 0);
   rightPageMesh.quaternion.copy(rightPageQuat);
-  rightPageMesh.receiveShadow = true;
   rightPageMesh.userData = { type: 'book_page', side: 'right' };
   bookBody.add(rightPageMesh);
 
@@ -973,16 +970,13 @@ export function buildInteractiveCvBook(
   frontCoverPivot.add(clasp);
 
   // Left visible page sits flush on inner face of leftStack (faces -Y closed, +Y flush with right page when open!)
-  const leftPageMat = new THREE.MeshStandardMaterial({
+  const leftPageMat = new THREE.MeshBasicMaterial({
     map: pages[0]?.texture ?? blankFallback.texture,
-    roughness: 0.99,
-    metalness: 0.0,
-    color: 0xc2b7a2,
+    toneMapped: false,
   });
   const leftPageMesh = new THREE.Mesh(new THREE.PlaneGeometry(BOOK_PAGE_W, BOOK_PAGE_H), leftPageMat);
   leftPageMesh.position.set(BOOK_PAGE_W / 2 + 0.015, -0.005, 0);
   leftPageMesh.quaternion.copy(leftPageInsideQuat);
-  leftPageMesh.receiveShadow = true;
   leftPageMesh.userData = { type: 'book_page', side: 'left' };
   frontCoverPivot.add(leftPageMesh);
 
@@ -999,18 +993,14 @@ export function buildInteractiveCvBook(
     leafBaseZ[i] = leafFrontGeo.attributes.position.getZ(i);
   }
 
-  const leafFrontMat = new THREE.MeshStandardMaterial({
+  const leafFrontMat = new THREE.MeshBasicMaterial({
     map: pages[1]?.texture ?? blankFallback.texture,
-    roughness: 0.98,
-    metalness: 0.0,
-    color: 0xc4b9a4,
+    toneMapped: false,
     side: THREE.FrontSide,
   });
-  const leafBackMat = new THREE.MeshStandardMaterial({
+  const leafBackMat = new THREE.MeshBasicMaterial({
     map: pages[0]?.texture ?? blankFallback.texture,
-    roughness: 0.98,
-    metalness: 0.0,
-    color: 0xc4b9a4,
+    toneMapped: false,
     side: THREE.FrontSide,
   });
   const leafFrontMesh = new THREE.Mesh(leafFrontGeo, leafFrontMat);

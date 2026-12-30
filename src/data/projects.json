@@ -15,7 +15,9 @@
     "default_branch": "main",
     "license": null,
     "size_kb": 4885,
-    "archived": false
+    "archived": false,
+    "preview_image": "/previews/solo-leveling.webp",
+    "preview_source": "github_og"
   },
   {
     "name": "roadmap",
@@ -33,7 +35,9 @@
     "default_branch": "main",
     "license": null,
     "size_kb": 1430,
-    "archived": false
+    "archived": false,
+    "preview_image": "/previews/roadmap.webp",
+    "preview_source": "live_capture"
   },
   {
     "name": "hireme",
@@ -51,7 +55,9 @@
     "default_branch": "main",
     "license": "Apache-2.0",
     "size_kb": 150,
-    "archived": false
+    "archived": false,
+    "preview_image": "/previews/hireme.webp",
+    "preview_source": "github_og"
   },
   {
     "name": "biyahero",
@@ -69,7 +75,9 @@
     "default_branch": "main",
     "license": null,
     "size_kb": 3903,
-    "archived": false
+    "archived": false,
+    "preview_image": "/previews/biyahero.webp",
+    "preview_source": "live_capture"
   },
   {
     "name": "picasso",
@@ -87,7 +95,9 @@
     "default_branch": "main",
     "license": "Apache-2.0",
     "size_kb": 286,
-    "archived": false
+    "archived": false,
+    "preview_image": "/previews/picasso.webp",
+    "preview_source": "github_og"
   },
   {
     "name": "portfolio",
@@ -105,6 +115,8 @@
     "default_branch": "main",
     "license": "MIT",
     "size_kb": 47424,
-    "archived": false
+    "archived": false,
+    "preview_image": "/previews/portfolio.webp",
+    "preview_source": "live_capture"
   }
 ]
