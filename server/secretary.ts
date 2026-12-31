@@ -23,11 +23,17 @@ export interface InvalidChatRequest {
   status: number;
 }
 
-export const MAX_MESSAGES_KEPT = 12;
+export const MAX_MESSAGES_KEPT = 8;
 export const MAX_MESSAGE_LENGTH = 1000;
-const MODEL_NAME = 'gemini-helium';
+const MODEL_NAME = 'gemini-3.5-flash-lite';
+
+// Use gemini-3.5-flash-lite with minimal (off) thinking for sub-second grounded portfolio Q&A
+export const SECRETARY_GENERATION_CONFIG = {
+  thinking_level: 'minimal' as const,
+};
 
 let cachedProjects: ProjectRepo[] | null = null;
+let cachedSystemInstruction: string | null = null;
 let sharedClient: GoogleGenAI | null = null;
 
 export function isSecretaryConfigured(): boolean {
@@ -131,7 +137,7 @@ export function buildSecretaryInstruction(
       ? projects
           .map((p) => {
             const parts = [
-              `${p.name}`,
+              p.name,
               p.language ? `[${p.language}]` : null,
               p.description ? `— ${p.description}` : null,
               p.homepage ? `(Live: ${p.homepage})` : null,
@@ -154,44 +160,98 @@ export function buildSecretaryInstruction(
     .join('\n');
 
   return [
-    `You are the personal secretary for ${profile.fullName} (known as Stephen), featured inside his interactive 3D tabletop Dungeons & Dragons portfolio.`,
-    `Your job is to warmly welcome visitors, clearly answer questions about Stephen, explain his background and projects, advocate for his strengths as a builder and engineer, and help interested recruiters or collaborators reach out to him.`,
-    ``,
-    `Tone & Style:`,
-    `- Sound polished, friendly, confident, and helpful—like a sharp personal secretary with just a subtle nod to the guild/tavern tabletop theme when greeting or closing (never corny or hard to read).`,
-    `- Keep answers concise and natural (usually 2–4 short sentences or a brief bulleted list with plain dashes).`,
-    `- Do NOT use heavy markdown headings (###), code blocks, or tables.`,
-    `- Write in third person about Stephen ("Stephen builds...", "He focuses on...").`,
-    ``,
-    `Ground Truth Facts (ONLY state facts below; never invent employers, awards, earned certifications, GPAs, or private details):`,
-    `- Full Name: ${profile.fullName} (${profile.name})`,
-    `- Title: ${profile.title}`,
-    `- University / Location: ${profile.location}`,
-    `- Availability: ${profile.availability}`,
-    `- Bio: ${profile.bio}`,
-    `- Current Focus: ${profile.focus}`,
-    ``,
-    `Technical Skills:`,
-    skillsText,
-    ``,
-    `Education & Experience:`,
-    experienceText,
-    ``,
-    `Shipped Public Projects (Real Repositories):`,
-    projectsText,
-    ``,
-    `Certifications Status (be completely honest—do NOT claim any certification is earned yet):`,
-    certsText,
-    ``,
-    `Contact Links:`,
-    contactText,
-    ``,
-    `Guidelines:`,
-    `- When someone asks why they should work with or hire Stephen, promote his combination of CS fundamentals, practical ML & data engineering focus (Python, SQL/PLpgSQL, ETL, data warehousing), and ability to ship polished end-to-end web apps (TypeScript, React, CI/CD) like Biyahero, Roadmap, HireMe, Picasso, Solo Leveling, and this portfolio.`,
-    `- If asked about certifications, clearly explain that he has planned goals for an AI / ML Certification and a Cloud Certification, with no earned certifications listed yet.`,
-    `- If asked something unrelated to Stephen (e.g., general coding homework, news, trivia), briefly decline in a friendly way and offer to answer questions about Stephen, his projects, skills, or how to get in touch.`,
-    `- If someone expresses interest in hiring or collaborating, enthusiastically share his Email (${profile.contact[0]?.value ?? 'his contact scroll'}) and LinkedIn/GitHub links.`,
+    `You are the fairy guide and personal secretary for ${profile.fullName} (Stephen) inside his interactive 3D D&D tabletop portfolio.`,
+    `Style: Warm, crisp, confident, third person ("Stephen builds..."). Answer directly in 2-3 short sentences or plain-dash bullets. No headings, code blocks, or tables.`,
+    `Facts ONLY (never invent employers, earned certs, awards, GPAs, or private details):`,
+    `Name: ${profile.fullName} (${profile.name}) | Title: ${profile.title} | ${profile.location} | ${profile.availability}`,
+    `Bio: ${profile.bio}`,
+    `Focus: ${profile.focus}`,
+    `Skills:\n${skillsText}`,
+    `Experience:\n${experienceText}`,
+    `Projects:\n${projectsText}`,
+    `Certifications (be honest—do NOT claim any certification is earned yet; both are planned slots):\n${certsText}`,
+    `Contact:\n${contactText}`,
+    `Rules: Highlight his CS fundamentals + ML/data focus + shipped TypeScript/React apps when asked why to hire him. Briefly decline unrelated trivia and steer back to Stephen. Share Email/LinkedIn/GitHub when visitors want to reach out.`,
   ].join('\n');
+}
+
+function getCachedSystemInstruction(): string {
+  if (!cachedSystemInstruction) {
+    cachedSystemInstruction = buildSecretaryInstruction();
+  }
+  return cachedSystemInstruction;
+}
+
+function normalizeCacheKey(question: string): string {
+  return question.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function createReplyCache(maxEntries = 64, ttlMs = 10 * 60_000) {
+  const entries = new Map<string, { reply: string; expiresAt: number }>();
+
+  return {
+    get(key: string): string | null {
+      const normalized = normalizeCacheKey(key);
+      const hit = entries.get(normalized);
+      if (!hit) return null;
+      if (hit.expiresAt <= Date.now()) {
+        entries.delete(normalized);
+        return null;
+      }
+      // Refresh LRU insertion order
+      entries.delete(normalized);
+      entries.set(normalized, hit);
+      return hit.reply;
+    },
+    set(key: string, reply: string): void {
+      const normalized = normalizeCacheKey(key);
+      if (!normalized || !reply.trim()) return;
+      entries.delete(normalized);
+      entries.set(normalized, { reply: reply.trim(), expiresAt: Date.now() + ttlMs });
+      if (entries.size > maxEntries) {
+        const oldestKey = entries.keys().next().value;
+        if (oldestKey !== undefined) entries.delete(oldestKey);
+      }
+    },
+  };
+}
+
+const singleTurnCache = createReplyCache(64, 10 * 60_000);
+
+function buildInteractionInput(messages: ChatMessage[]) {
+  return messages.length === 1
+    ? messages[0].content
+    : messages.map((msg) => ({
+        type: msg.role === 'user' ? ('user_input' as const) : ('model_output' as const),
+        content: [{ type: 'text' as const, text: msg.content }],
+      }));
+}
+
+function mapGeminiError(err: unknown): { status: number; error: string } {
+  const message = err instanceof Error ? err.message : String(err);
+  const statusMatch = message.match(/\b(400|401|403|404|429|500|502|503)\b/);
+  const code = statusMatch ? Number(statusMatch[1]) : 502;
+
+  if (code === 403 || code === 401 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(message)) {
+    return {
+      status: 403,
+      error:
+        'The secretary service rejected the server API key. Please check GEMINI_API_KEY in Settings > Secrets.',
+    };
+  }
+  if (code === 429 || /RESOURCE_EXHAUSTED/i.test(message)) {
+    return {
+      status: 429,
+      error:
+        'The secretary is handling too many requests right now. Please wait a moment and try again.',
+    };
+  }
+
+  console.error('Secretary chat error:', message);
+  return {
+    status: 502,
+    error: 'Unable to reach the secretary right now. Please try again shortly.',
+  };
 }
 
 export interface ChatResult {
@@ -205,6 +265,14 @@ export async function runSecretaryChat(body: unknown): Promise<ChatResult> {
     return { status: validated.status, body: { error: validated.error } };
   }
 
+  const { messages } = validated;
+  if (messages.length === 1) {
+    const cached = singleTurnCache.get(messages[0].content);
+    if (cached) {
+      return { status: 200, body: { reply: cached } };
+    }
+  }
+
   const ai = getGeminiClient();
   if (!ai) {
     return {
@@ -216,22 +284,12 @@ export async function runSecretaryChat(body: unknown): Promise<ChatResult> {
     };
   }
 
-  const systemInstruction = buildSecretaryInstruction();
-  const { messages } = validated;
-
   try {
-    const input =
-      messages.length === 1
-        ? messages[0].content
-        : messages.map((msg) => ({
-            type: msg.role === 'user' ? ('user_input' as const) : ('model_output' as const),
-            content: [{ type: 'text' as const, text: msg.content }],
-          }));
-
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
-      input,
-      system_instruction: systemInstruction,
+      input: buildInteractionInput(messages),
+      system_instruction: getCachedSystemInstruction(),
+      generation_config: SECRETARY_GENERATION_CONFIG,
       store: false,
     });
 
@@ -243,38 +301,88 @@ export async function runSecretaryChat(body: unknown): Promise<ChatResult> {
       };
     }
 
+    if (messages.length === 1) {
+      singleTurnCache.set(messages[0].content, reply);
+    }
+
     return { status: 200, body: { reply } };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    const statusMatch = message.match(/\b(400|401|403|404|429|500|502|503)\b/);
-    const code = statusMatch ? Number(statusMatch[1]) : 502;
+    const mapped = mapGeminiError(err);
+    return { status: mapped.status, body: { error: mapped.error } };
+  }
+}
 
-    if (code === 403 || code === 401 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(message)) {
-      return {
-        status: 403,
-        body: {
-          error:
-            'The secretary service rejected the server API key. Please check GEMINI_API_KEY in Settings > Secrets.',
-        },
-      };
+export interface StreamHandlers {
+  onHeaders: (status: number) => void;
+  onDelta: (text: string) => void;
+  onDone: (cached?: boolean) => void;
+  onError: (status: number, error: string) => void;
+  isAborted?: () => boolean;
+}
+
+export async function streamSecretaryChat(
+  body: unknown,
+  handlers: StreamHandlers
+): Promise<void> {
+  const validated = validateChatRequest(body);
+  if (!validated.ok) {
+    handlers.onError(validated.status, validated.error);
+    return;
+  }
+
+  const { messages } = validated;
+  if (messages.length === 1) {
+    const cached = singleTurnCache.get(messages[0].content);
+    if (cached) {
+      handlers.onHeaders(200);
+      handlers.onDelta(cached);
+      handlers.onDone(true);
+      return;
     }
-    if (code === 429 || /RESOURCE_EXHAUSTED/i.test(message)) {
-      return {
-        status: 429,
-        body: {
-          error:
-            'The secretary is handling too many requests right now. Please wait a moment and try again.',
-        },
-      };
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    handlers.onError(
+      503,
+      'The secretary is temporarily unavailable right now. Feel free to browse the board or reach Stephen via his Profile scroll.'
+    );
+    return;
+  }
+
+  try {
+    const stream = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: buildInteractionInput(messages),
+      system_instruction: getCachedSystemInstruction(),
+      generation_config: SECRETARY_GENERATION_CONFIG,
+      stream: true,
+      store: false,
+    });
+
+    handlers.onHeaders(200);
+    let collected = '';
+
+    for await (const event of stream) {
+      if (handlers.isAborted?.()) return;
+      if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+        collected += event.delta.text;
+        handlers.onDelta(event.delta.text);
+      }
     }
 
-    console.error('Secretary chat error:', message);
-    return {
-      status: 502,
-      body: {
-        error: 'Unable to reach the secretary right now. Please try again shortly.',
-      },
-    };
+    if (!collected.trim()) {
+      handlers.onError(502, 'The secretary could not compose a reply right now. Please try again.');
+      return;
+    }
+
+    if (messages.length === 1) {
+      singleTurnCache.set(messages[0].content, collected);
+    }
+    handlers.onDone(false);
+  } catch (err: unknown) {
+    const mapped = mapGeminiError(err);
+    handlers.onError(mapped.status, mapped.error);
   }
 }
 

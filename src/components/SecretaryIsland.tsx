@@ -62,6 +62,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
   const [apiAvailable, setApiAvailable] = useState<boolean | null>(null);
   const [hoveringFairy, setHoveringFairy] = useState(false);
   const [typingState, setTypingState] = useState<{ id: number; chars: number } | null>(null);
+  const [streamingMsgId, setStreamingMsgId] = useState<number | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
 
   const nextIdRef = useRef(1);
@@ -71,6 +72,8 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
   const abortRef = useRef<AbortController | null>(null);
   const fairyTriggerRef = useRef<HTMLButtonElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
+  const lastBlipMsRef = useRef(0);
+  const blipStepRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -100,11 +103,11 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
     if (expanded) {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [expanded, messages, loading, error, typingState?.chars]);
+  }, [expanded, messages, loading, error, typingState?.chars, streamingMsgId]);
 
   useEffect(() => {
-    onThinkingChange?.(loading || typingState !== null);
-  }, [loading, typingState, onThinkingChange]);
+    onThinkingChange?.(loading || typingState !== null || streamingMsgId !== null);
+  }, [loading, typingState, streamingMsgId, onThinkingChange]);
 
   useEffect(() => {
     return () => {
@@ -162,7 +165,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
     let tick = 0;
     setTypingState({ id, chars: 0 });
     typingTimerRef.current = window.setInterval(() => {
-      chars = Math.min(content.length, chars + 2);
+      chars = Math.min(content.length, chars + 3);
       tick++;
       // Play delicate fairy dialogue blip on non-whitespace speech beats
       const lastChar = content[Math.max(0, chars - 1)] ?? '';
@@ -179,7 +182,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
       } else {
         setTypingState({ id, chars });
       }
-    }, 20);
+    }, 16);
   };
 
   const hasUserMessages = messages.some((m) => m.role === 'user');
@@ -237,6 +240,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
 
     try {
       const payload = {
+        stream: true,
         messages: nextHistory
           .filter((m) => m.id !== 0)
           .map((m) => ({ role: m.role, content: m.content })),
@@ -244,11 +248,132 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
 
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
 
+      const contentType = res.headers.get('content-type') || '';
+
+      // Handle real-time SSE streaming from /api/chat
+      if (res.ok && contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let assistantId: number | null = null;
+        let accumulated = '';
+        let receivedCached = false;
+
+        const playStreamBlip = (chunk: string) => {
+          const now = performance.now();
+          if (now - lastBlipMsRef.current < 58 || !/\S/.test(chunk)) return;
+          lastBlipMsRef.current = now;
+          blipStepRef.current += 1;
+          dndAudio.playFairyBlip(blipStepRef.current);
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx !== -1) {
+            const rawEvent = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            sepIdx = buffer.indexOf('\n\n');
+
+            const dataLine = rawEvent
+              .split('\n')
+              .find((line) => line.startsWith('data:'));
+            if (!dataLine) continue;
+
+            const jsonText = dataLine.slice(5).trim();
+            if (!jsonText) continue;
+
+            let eventPayload: { delta?: string; done?: boolean; cached?: boolean; error?: string };
+            try {
+              eventPayload = JSON.parse(jsonText);
+            } catch {
+              continue;
+            }
+
+            if (eventPayload.error) {
+              setError(eventPayload.error);
+              return;
+            }
+
+            if (eventPayload.done) {
+              receivedCached = Boolean(eventPayload.cached);
+              break;
+            }
+
+            if (eventPayload.delta) {
+              accumulated += eventPayload.delta;
+              if (assistantId === null) {
+                assistantId = nextIdRef.current++;
+                const createdId = assistantId;
+                setLoading(false);
+                if (!reducedMotion) {
+                  setStreamingMsgId(createdId);
+                }
+                setMessages((prev) => [
+                  ...prev,
+                  { id: createdId, role: 'assistant', content: accumulated },
+                ]);
+              } else {
+                const targetId = assistantId;
+                const snapshot = accumulated;
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === targetId ? { ...m, content: snapshot } : m))
+                );
+              }
+              playStreamBlip(eventPayload.delta);
+            }
+          }
+        }
+
+        setStreamingMsgId(null);
+        if (!accumulated.trim()) {
+          setError('Unable to get a reply right now. Please try again.');
+          return;
+        }
+        // Only run synthetic typewriter if server returned a single cached blob instantly
+        if (receivedCached && !reducedMotion && assistantId !== null) {
+          const cachedText = accumulated.trim();
+          const targetId = assistantId;
+          setMessages((prev) =>
+            prev.map((m) => (m.id === targetId ? { ...m, content: cachedText } : m))
+          );
+          let chars = 0;
+          let tick = 0;
+          setTypingState({ id: targetId, chars: 0 });
+          typingTimerRef.current = window.setInterval(() => {
+            chars = Math.min(cachedText.length, chars + 4);
+            tick++;
+            const ch = cachedText[Math.max(0, chars - 1)] ?? '';
+            if (tick % 2 === 1 && /\S/.test(ch)) dndAudio.playFairyBlip(tick);
+            if (chars >= cachedText.length) {
+              if (typingTimerRef.current !== null) {
+                window.clearInterval(typingTimerRef.current);
+                typingTimerRef.current = null;
+              }
+              setTypingState(null);
+              dndAudio.playFairyDone();
+            } else {
+              setTypingState({ id: targetId, chars });
+            }
+          }, 14);
+        } else {
+          dndAudio.playFairyDone();
+        }
+        return;
+      }
+
+      // Fallback for JSON responses (non-streaming proxies or errors)
       const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
 
       if (!res.ok || !data.reply) {
@@ -268,6 +393,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
       setError('Could not connect right now. Please try again.');
     } finally {
       setLoading(false);
+      setStreamingMsgId(null);
     }
   };
 
@@ -283,6 +409,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
   const handleClear = () => {
     abortRef.current?.abort();
     stopTyping(false);
+    setStreamingMsgId(null);
     setLoading(false);
     setError(null);
     setInput('');
@@ -294,7 +421,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
     return null;
   }
 
-  const isTyping = typingState !== null;
+  const isTyping = typingState !== null || streamingMsgId !== null;
   const fairyMood: TinkerMood =
     loading || isTyping
       ? 'thinking'
@@ -434,6 +561,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
                 );
               }
               const isThisTyping = typingState?.id === msg.id;
+              const isThisStreaming = streamingMsgId === msg.id;
               const shownContent = isThisTyping
                 ? msg.content.slice(0, typingState.chars)
                 : msg.content;
@@ -450,7 +578,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
                     <span className="sr-only">{msg.content}</span>
                     <span aria-hidden="true">
                       {shownContent}
-                      {isThisTyping && (
+                      {(isThisTyping || isThisStreaming) && (
                         <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-[#ffe899] align-middle" />
                       )}
                     </span>

@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   buildSecretaryInstruction,
   createRateLimiter,
+  createReplyCache,
   MAX_MESSAGE_LENGTH,
+  SECRETARY_GENERATION_CONFIG,
   validateChatRequest,
 } from './secretary.ts';
 
@@ -55,6 +57,25 @@ test('buildSecretaryInstruction grounds Stephen facts honestly and marks certs a
   assert.match(prompt, /AI \/ ML Certification \(Status: planned\)/);
   assert.match(prompt, /Cloud Certification \(Status: planned\)/);
   assert.match(prompt, /do NOT claim any certification is earned yet/i);
+});
+
+test('SECRETARY_GENERATION_CONFIG sets minimal thinking for fast fairy responses', () => {
+  assert.equal(SECRETARY_GENERATION_CONFIG.thinking_level, 'minimal');
+});
+
+test('createReplyCache normalizes keys, expires stale entries, and bounds memory', async () => {
+  const cache = createReplyCache(2, 40);
+  cache.set('  Who is   Stephen? ', 'CS student at UST.');
+  assert.equal(cache.get('who is stephen?'), 'CS student at UST.');
+
+  cache.set('two', '2');
+  cache.set('three', '3');
+  assert.equal(cache.get('who is stephen?'), null);
+  assert.equal(cache.get('two'), '2');
+  assert.equal(cache.get('three'), '3');
+
+  await new Promise((r) => setTimeout(r, 55));
+  assert.equal(cache.get('two'), null);
 });
 
 test('createRateLimiter enforces max requests within window', () => {

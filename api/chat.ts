@@ -2,6 +2,7 @@ import {
   createRateLimiter,
   isSecretaryConfigured,
   runSecretaryChat,
+  streamSecretaryChat,
 } from '../server/secretary.ts';
 
 interface VercelReq {
@@ -14,6 +15,9 @@ interface VercelRes {
   status: (code: number) => VercelRes;
   json: (payload: unknown) => void;
   setHeader: (name: string, value: string) => void;
+  write?: (chunk: string) => void;
+  end?: () => void;
+  flushHeaders?: () => void;
 }
 
 const allowRequest = createRateLimiter(20, 60_000);
@@ -56,6 +60,46 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         })()
       : req.body;
 
-  const result = await runSecretaryChat(parsedBody);
-  res.status(result.status).json(result.body);
+  const acceptHeader = Array.isArray(req.headers['accept'])
+    ? req.headers['accept'].join(',')
+    : req.headers['accept'] ?? '';
+  const wantsStream =
+    Boolean(res.write && res.end) &&
+    (acceptHeader.includes('text/event-stream') ||
+      Boolean(parsedBody && typeof parsedBody === 'object' && (parsedBody as { stream?: unknown }).stream === true));
+
+  if (!wantsStream) {
+    const result = await runSecretaryChat(parsedBody);
+    res.status(result.status).json(result.body);
+    return;
+  }
+
+  let headersSent = false;
+  await streamSecretaryChat(parsedBody, {
+    onHeaders: (status) => {
+      if (headersSent) return;
+      headersSent = true;
+      res.status(status);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+    },
+    onDelta: (text) => {
+      res.write?.(`data: ${JSON.stringify({ delta: text })}\n\n`);
+    },
+    onDone: (cached) => {
+      res.write?.(`data: ${JSON.stringify({ done: true, cached: Boolean(cached) })}\n\n`);
+      res.end?.();
+    },
+    onError: (status, error) => {
+      if (!headersSent) {
+        res.status(status).json({ error });
+        return;
+      }
+      res.write?.(`data: ${JSON.stringify({ error })}\n\n`);
+      res.end?.();
+    },
+  });
 }

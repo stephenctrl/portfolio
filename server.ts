@@ -6,6 +6,7 @@ import {
   createRateLimiter,
   isSecretaryConfigured,
   runSecretaryChat,
+  streamSecretaryChat,
 } from './server/secretary.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,8 +36,53 @@ async function startServer() {
       return;
     }
 
-    const result = await runSecretaryChat(req.body);
-    res.status(result.status).json(result.body);
+    const wantsStream =
+      req.headers.accept?.includes('text/event-stream') ||
+      Boolean(req.body && typeof req.body === 'object' && (req.body as { stream?: unknown }).stream === true);
+
+    if (!wantsStream) {
+      const result = await runSecretaryChat(req.body);
+      res.status(result.status).json(result.body);
+      return;
+    }
+
+    let aborted = false;
+    let headersSent = false;
+    res.on('close', () => {
+      if (!res.writableEnded) aborted = true;
+    });
+
+    await streamSecretaryChat(req.body, {
+      isAborted: () => aborted || res.writableEnded,
+      onHeaders: (status) => {
+        if (headersSent || res.writableEnded) return;
+        headersSent = true;
+        res.status(status);
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+      },
+      onDelta: (text) => {
+        if (res.writableEnded || aborted) return;
+        res.write(`data: ${JSON.stringify({ delta: text })}\n\n`);
+      },
+      onDone: (cached) => {
+        if (res.writableEnded || aborted) return;
+        res.write(`data: ${JSON.stringify({ done: true, cached: Boolean(cached) })}\n\n`);
+        res.end();
+      },
+      onError: (status, error) => {
+        if (res.writableEnded || aborted) return;
+        if (!headersSent) {
+          res.status(status).json({ error });
+          return;
+        }
+        res.write(`data: ${JSON.stringify({ error })}\n\n`);
+        res.end();
+      },
+    });
   });
 
   if (!isProduction) {
