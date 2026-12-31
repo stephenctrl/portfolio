@@ -103,7 +103,7 @@ interface DnDBoardCanvasProps {
   onContextLost: (lost: boolean) => void;
 }
 
-const STORAGE_KEY = 'dnd_portfolio_holomap_v3';
+const STORAGE_KEY = 'dnd_portfolio_holomap_v4';
 
 function loadSavedVectorLayout(
   projects: ProjectRepo[],
@@ -337,13 +337,13 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     scene.add(new THREE.HemisphereLight(0x9bb3cc, 0x452613, 0.9));
 
     const keyLight = new THREE.DirectionalLight(0xffdca6, 2.85);
-    keyLight.position.set(7.5, 15.5, 10.5);
+    keyLight.position.set(9.5, 19.5, 13.0);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.width = isSoftwareGl ? 1024 : 2048;
     keyLight.shadow.mapSize.height = isSoftwareGl ? 1024 : 2048;
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 46;
-    const d = 15.5;
+    keyLight.shadow.camera.far = 56;
+    const d = 21.0;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -353,14 +353,14 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0x52c4e0, 0.98);
-    rimLight.position.set(-12, 9.5, -10.5);
+    rimLight.position.set(-14, 11.5, -12.5);
     scene.add(rimLight);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.09;
-    controls.minDistance = 4.2;
-    controls.maxDistance = 18.5;
+    controls.minDistance = 3.8;
+    controls.maxDistance = 38.0;
     controls.maxPolarAngle = Math.PI / 2.08;
     controls.minPolarAngle = 0.22;
 
@@ -621,10 +621,21 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       if (preset === 'dice') {
         return getDiceCameraPose();
       }
-      // Default hero board view framing 3D stat sheet, mini chest, voxel relief map, book, dice & tavern!
+      // Default hero board view framing 3D stat sheet, mini chest, expanded voxel relief map, book, dice & tavern!
+      const isPortrait = camera.aspect < 0.85;
+      if (isPortrait) {
+        return {
+          pos: [m.centerX + 0.2, 15.8 + m.scale * 1.1, 27.5 + m.scale * 2.1] as [number, number, number],
+          target: [m.centerX + 0.2, 0.55, m.centerZ + 0.1] as [number, number, number],
+        };
+      }
       return {
-        pos: [m.centerX - 0.55, 7.15 + m.scale * 1.65, 13.85 + m.scale * 2.15] as [number, number, number],
-        target: [m.centerX * 0.55, 0.78, m.centerZ - 0.15] as [number, number, number],
+        pos: [
+          m.centerX - 0.45,
+          9.4 + m.scale * 1.55,
+          17.6 + m.scale * 2.25,
+        ] as [number, number, number],
+        target: [m.centerX - 0.4, 0.65, m.centerZ + 0.1] as [number, number, number],
       };
     }
 
@@ -723,7 +734,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
     ): VectorCoord {
       let x = desiredX;
       let z = desiredZ;
-      const minSpacing = 1.05;
+      const minSpacing = 1.32;
       for (let pass = 0; pass < 3; pass++) {
         for (const other of pieces) {
           if (other.repo.name === ignoreRepoName) continue;
@@ -761,7 +772,7 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
           opacity: 0.64,
           depthWrite: false,
         });
-        const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 1.48), shadowMat);
+        const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.12), shadowMat);
         shadow.rotation.x = -Math.PI / 2;
         shadow.position.set(coord.x, groundY + 0.02, coord.z);
         piecesGroup.add(shadow);
@@ -1606,7 +1617,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
 
       if (hits.length === 0) {
         const changed =
-          hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringDice || hoveringBook;
+          hoveredPiece !== null ||
+          hoveringSheet ||
+          hoveringChest ||
+          hoveringDice ||
+          hoveringBook;
         hoveredPiece = null;
         hoveringSheet = false;
         hoveringChest = false;
@@ -1621,7 +1636,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
       const hit = hits[0].object;
       if (hit.userData.type === 'sheet') {
         const changed =
-          !hoveringSheet || hoveredPiece !== null || hoveringChest || hoveringDice || hoveringBook;
+          !hoveringSheet ||
+          hoveredPiece !== null ||
+          hoveringChest ||
+          hoveringDice ||
+          hoveringBook;
         hoveredPiece = null;
         hoveringSheet = true;
         hoveringChest = false;
@@ -1641,7 +1660,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         }
       } else if (hit.userData.type === 'book') {
         const changed =
-          !hoveringBook || hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringDice;
+          !hoveringBook ||
+          hoveredPiece !== null ||
+          hoveringSheet ||
+          hoveringChest ||
+          hoveringDice;
         hoveredPiece = null;
         hoveringSheet = false;
         hoveringChest = false;
@@ -1661,7 +1684,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         }
       } else if (hit.userData.type === 'chest') {
         const changed =
-          !hoveringChest || hoveredPiece !== null || hoveringSheet || hoveringDice || hoveringBook;
+          !hoveringChest ||
+          hoveredPiece !== null ||
+          hoveringSheet ||
+          hoveringDice ||
+          hoveringBook;
         hoveredPiece = null;
         hoveringSheet = false;
         hoveringChest = true;
@@ -1681,7 +1708,11 @@ export const DnDBoardCanvas: React.FC<DnDBoardCanvasProps> = ({
         }
       } else if (hit.userData.type === 'dice') {
         const changed =
-          !hoveringDice || hoveredPiece !== null || hoveringSheet || hoveringChest || hoveringBook;
+          !hoveringDice ||
+          hoveredPiece !== null ||
+          hoveringSheet ||
+          hoveringChest ||
+          hoveringBook;
         hoveredPiece = null;
         hoveringSheet = false;
         hoveringChest = false;

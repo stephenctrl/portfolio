@@ -78,25 +78,25 @@ export interface TabletopWorld {
   getDefaultVectorSpots: (count: number) => VectorCoord[];
 }
 
-const VOX_STEP_H = 0.085;
+const VOX_STEP_H = 0.098;
 const TERRAIN_BASE_Y = 0.24;
 
 export function computeMapMetrics(repoCount: number): MapMetrics {
-  const scale = Math.min(1.65, 1 + Math.max(0, repoCount - 6) * 0.08);
-  const width = 11.0 * scale;
-  const depth = 8.4 * scale;
-  const centerX = 2.4 + (scale - 1) * 1.9;
+  const scale = Math.min(1.45, 1 + Math.max(0, repoCount - 8) * 0.06);
+  const width = 14.8 * scale;
+  const depth = 10.8 * scale;
+  const centerX = 1.6 + (scale - 1) * 1.4;
   const centerZ = 0.25;
-  const sheetX = centerX - width / 2 - 3.4;
-  const sheetZ = 0.55;
+  const sheetX = centerX - width / 2 - 3.25;
+  const sheetZ = centerZ + 0.25;
   const chestX = centerX - width / 2 - 2.35;
-  const chestZ = centerZ + depth / 2 - 0.35;
-  const diceX = centerX + width / 2 + 1.55;
-  const diceZ = centerZ + 2.85;
-  const bookX = centerX + width / 2 + 2.15;
-  const bookZ = centerZ - 1.75;
-  const tableW = Math.max(23.5, width + 13.5);
-  const tableD = Math.max(13.5, depth + 5.6);
+  const chestZ = centerZ + depth / 2 - 0.85;
+  const diceX = centerX + width / 2 + 1.95;
+  const diceZ = centerZ + depth / 2 - 2.15;
+  const bookX = centerX + width / 2 + 2.35;
+  const bookZ = centerZ - 1.85;
+  const tableW = Math.max(28.6, width + 13.8);
+  const tableD = Math.max(16.2, depth + 5.4);
   return {
     width,
     depth,
@@ -130,67 +130,125 @@ function fbm(x: number, z: number): number {
   return v;
 }
 
-function sampleRiver(nx: number, nz: number): number {
-  const center = -0.18 + Math.sin(nz * 5.2 + 0.5) * 0.11 + nz * 0.12;
+export const DEFAULT_NORM_SPOTS: ReadonlyArray<[number, number]> = [
+  [0.01, 0.14],   // 1. Citadel south courtyard gate
+  [0.34, 0.05],   // 2. Far eastern meadow terrace (clear of spot 5!)
+  [-0.29, 0.09],  // 3. Western river meadow (below stones)
+  [0.15, 0.28],   // 4. Southern harbor promontory
+  [0.21, -0.14],  // 5. Northeast ridge clearing (distinct X column from spot 2!)
+  [-0.17, 0.28],  // 6. Southwest riverbank plain
+  [-0.12, -0.25], // 7. Northwest alpine clearing
+  [0.12, -0.25],  // 8. Northern ridge overlook
+  [0.37, 0.21],   // 9. Far east coastal bluff
+  [-0.31, 0.23],  // 10. Far west coastal clearing
+  [-0.01, 0.34],  // 11. South-central cove terrace
+  [0.15, -0.02],  // 12. Eastern citadel approach
+  [-0.12, -0.05], // 13. Western citadel approach
+  [0.36, -0.13],  // 14. Far northeast ridge
+  [0.28, 0.3],    // 15. Southeast peninsula
+  [-0.36, -0.13], // 16. Far northwest knoll
+];
+
+const LANDMARK_CITADEL: readonly [number, number] = [0.01, -0.02];
+const LANDMARK_STONES: readonly [number, number] = [-0.31, -0.05];
+const LANDMARK_BRIDGE: readonly [number, number] = [-0.07, 0.18];
+const LANDMARK_DOCK: readonly [number, number] = [0.02, 0.39];
+
+export function sampleRiver(nx: number, nz: number): number {
+  const center = -0.18 + Math.sin(nz * 5.0 + 0.5) * 0.095 + nz * 0.1;
+  // Slightly wider estuary near the southern bay
+  const widthFactor = nz > 0.22 ? 0.042 + (nz - 0.22) * 0.08 : 0.04;
   const dist = Math.abs(nx - center);
-  if (nz > -0.34 && nz < 0.48) {
-    return THREE.MathUtils.clamp(1 - dist / 0.044, 0, 1);
+  if (nz > -0.34 && nz < 0.49) {
+    return THREE.MathUtils.clamp(1 - dist / widthFactor, 0, 1);
   }
   return 0;
 }
 
 function sampleRoad(nx: number, nz: number): number {
-  const r1 = Math.abs(nz - (0.04 + Math.sin(nx * 6.2) * 0.08));
-  const r2 = Math.abs(nx - (0.02 + Math.cos(nz * 6.5) * 0.05));
-  const d1 = nx > -0.34 && nx < 0.36 ? THREE.MathUtils.clamp(1 - r1 / 0.028, 0, 1) : 0;
-  const d2 = nz > -0.12 && nz < 0.34 ? THREE.MathUtils.clamp(1 - r2 / 0.028, 0, 1) : 0;
-  return Math.max(d1, d2);
+  // East-West trade road linking standing stones, bridge, citadel gate, and eastern terrace
+  const ewCenter = 0.08 + Math.sin(nx * 5.2 + 0.2) * 0.055;
+  const rEW = Math.abs(nz - ewCenter);
+  const dEW = nx > -0.36 && nx < 0.38 ? THREE.MathUtils.clamp(1 - rEW / 0.024, 0, 1) : 0;
+
+  // North-South spur from citadel gate down to the southern harbor cove
+  const nsCenter = 0.015 + Math.sin(nz * 6.0) * 0.02;
+  const rNS = Math.abs(nx - nsCenter);
+  const dNS = nz > 0.04 && nz < 0.4 ? THREE.MathUtils.clamp(1 - rNS / 0.022, 0, 1) : 0;
+
+  // Scenic northeast highland trail
+  const neDist = Math.abs((nz + 0.04) - (-(nx - 0.14) * 0.95));
+  const dNE = nx > 0.1 && nx < 0.31 && nz > -0.2 && nz < 0.06
+    ? THREE.MathUtils.clamp(1 - neDist / 0.02, 0, 1)
+    : 0;
+
+  return Math.max(dEW, dNS, dNE);
 }
 
-function sampleRawHeight(nx: number, nz: number): number {
+export function sampleRawHeight(nx: number, nz: number): number {
   const angle = Math.atan2(nz, nx);
   const edgeNoise =
-    0.055 * Math.sin(angle * 5 + 0.9) +
-    0.032 * Math.cos(angle * 9 - 0.4) +
-    0.02 * Math.sin(angle * 13 + 1.1);
-  const ellipseDist = Math.hypot(nx / 0.46, nz / 0.45) + edgeNoise;
-  const islandMask = THREE.MathUtils.smoothstep(1.06 - ellipseDist, 0.0, 0.28);
+    0.045 * Math.sin(angle * 5 + 0.8) +
+    0.026 * Math.cos(angle * 9 - 0.5) +
+    0.018 * Math.sin(angle * 13 + 1.1);
+  // Broad playable continent with crisp coastal bays & peninsulas
+  const ellipseDist = Math.hypot(nx / 0.485, nz / 0.468) + edgeNoise;
+  const islandMask = THREE.MathUtils.smoothstep(1.04 - ellipseDist, 0.0, 0.22);
 
   if (islandMask <= 0.001) return 0;
 
-  let h = 0.36 + fbm(nx, nz) * 0.22;
+  let h = 0.34 + fbm(nx * 0.92, nz * 0.92) * 0.17;
 
-  // Northern alpine mountain ridge
-  const northBias = THREE.MathUtils.smoothstep(-nz, 0.08, 0.42);
-  h += northBias * (0.68 + Math.max(0, Math.sin(nx * 10.5 + 0.4)) * 0.48);
+  // Northern alpine mountain ridge pushed back so midground stays wide & open
+  const northBias = THREE.MathUtils.smoothstep(-nz, 0.19, 0.45);
+  h += northBias * (0.66 + Math.max(0, Math.sin(nx * 10.2 + 0.5)) * 0.44);
 
-  // Eastern crag peak
-  const eastPeak = Math.exp(-(((nx - 0.28) / 0.14) ** 2 + ((nz + 0.14) / 0.15) ** 2));
-  h += eastPeak * 0.68;
+  // Far northeast crag peak
+  const eastPeak = Math.exp(-(((nx - 0.36) / 0.11) ** 2 + ((nz + 0.28) / 0.12) ** 2));
+  h += eastPeak * 0.58;
 
-  // Western standing-stone knoll
-  const westKnoll = Math.exp(-(((nx + 0.29) / 0.13) ** 2 + ((nz + 0.04) / 0.13) ** 2));
-  h += westKnoll * 0.36;
+  // Western standing-stone knoll (broad flat bluff)
+  const westKnoll = Math.exp(-(((nx + 0.31) / 0.12) ** 2 + ((nz + 0.05) / 0.12) ** 2));
+  h += westKnoll * 0.28;
 
   // Raised flat Central Citadel Plateau
-  const plateauDist = Math.hypot(nx / 0.16, (nz + 0.02) / 0.14);
-  if (plateauDist < 1.35) {
-    const blend = 1 - THREE.MathUtils.smoothstep(plateauDist, 0.65, 1.35);
-    h = THREE.MathUtils.lerp(h, 0.78, blend);
+  const plateauDist = Math.hypot((nx - LANDMARK_CITADEL[0]) / 0.135, (nz - LANDMARK_CITADEL[1]) / 0.125);
+  if (plateauDist < 1.38) {
+    const blend = 1 - THREE.MathUtils.smoothstep(plateauDist, 0.65, 1.38);
+    h = THREE.MathUtils.lerp(h, 0.72, blend);
+  }
+
+  // Gentle flat scenic clearings for eastern overlook & southern meadow
+  const eastTerrace = Math.hypot((nx - 0.24) / 0.13, (nz - 0.05) / 0.12);
+  if (eastTerrace < 1.2) {
+    const blend = 1 - THREE.MathUtils.smoothstep(eastTerrace, 0.55, 1.2);
+    h = THREE.MathUtils.lerp(h, 0.48, blend * 0.85);
+  }
+
+  const southMeadow = Math.hypot((nx - 0.02) / 0.2, (nz - 0.27) / 0.13);
+  if (southMeadow < 1.15) {
+    const blend = 1 - THREE.MathUtils.smoothstep(southMeadow, 0.5, 1.15);
+    h = THREE.MathUtils.lerp(h, 0.36, blend * 0.85);
   }
 
   // Carved winding river gorge
   const river = sampleRiver(nx, nz);
-  if (river > 0 && plateauDist > 0.85) {
-    h -= river * 0.38;
+  if (river > 0 && plateauDist > 0.82) {
+    h -= river * 0.34;
+  }
+
+  // Southern harbor sandy bay carve-in
+  const bayDist = Math.hypot((nx - 0.02) / 0.075, (nz - 0.45) / 0.065);
+  if (bayDist < 1.0) {
+    h -= (1 - bayDist) * 0.28;
   }
 
   return Math.max(0, h * islandMask);
 }
 
-function sampleSteps(nx: number, nz: number): number {
+export function sampleSteps(nx: number, nz: number): number {
   const h = sampleRawHeight(nx, nz);
-  if (h < 0.06) return 1; // ocean floor base voxel layer
+  if (h < 0.05) return 1; // deep ocean base layer
   return Math.max(2, Math.round(h / VOX_STEP_H));
 }
 
@@ -205,37 +263,23 @@ function makeTerrainFunctions(metrics: MapMetrics) {
   };
 
   const clampToLandscape = (x: number, z: number): VectorCoord => {
-    const padX = width * 0.4;
-    const padZ = depth * 0.38;
+    const padX = width * 0.435;
+    const padZ = depth * 0.415;
     let cx = THREE.MathUtils.clamp(x, centerX - padX, centerX + padX);
     let cz = THREE.MathUtils.clamp(z, centerZ - padZ, centerZ + padZ);
-    const nx = (cx - centerX) / (width * 0.4);
-    const nz = (cz - centerZ) / (depth * 0.38);
+    const nx = (cx - centerX) / padX;
+    const nz = (cz - centerZ) / padZ;
     const dist = Math.hypot(nx, nz);
     if (dist > 0.96) {
-      cx = centerX + (nx / dist) * 0.96 * width * 0.4;
-      cz = centerZ + (nz / dist) * 0.96 * depth * 0.38;
+      cx = centerX + (nx / dist) * 0.96 * padX;
+      cz = centerZ + (nz / dist) * 0.96 * padZ;
     }
     return { x: cx, z: cz };
   };
 
   const getDefaultVectorSpots = (count: number): VectorCoord[] => {
-    const normSpots: Array<[number, number]> = [
-      [0.01, -0.02],
-      [-0.29, -0.03],
-      [0.18, 0.1],
-      [0.03, 0.24],
-      [-0.14, 0.18],
-      [0.27, -0.11],
-      [-0.08, -0.22],
-      [0.14, -0.23],
-      [0.32, 0.14],
-      [-0.31, 0.18],
-      [0.12, 0.3],
-      [-0.22, -0.2],
-    ];
     return Array.from({ length: count }, (_, i) => {
-      const [nx, nz] = normSpots[i % normSpots.length];
+      const [nx, nz] = DEFAULT_NORM_SPOTS[i % DEFAULT_NORM_SPOTS.length];
       return clampToLandscape(centerX + nx * width, centerZ + nz * depth);
     });
   };
@@ -266,8 +310,8 @@ export function buildTabletopWorld(
   buildHoloBasinFrame(root, metrics);
 
   // 4. High-Resolution Stepped Voxel Holographic Relief Terrain (NO hexagons, NO smooth slopes!)
-  const cols = 82;
-  const rows = 64;
+  const cols = 96;
+  const rows = 70;
   const tmpColor = new THREE.Color();
 
   const terrainGroup = buildVoxelHeightfield(
@@ -282,54 +326,69 @@ export function buildTabletopWorld(
       const h = sampleRawHeight(nx, nz);
       const river = sampleRiver(nx, nz);
       const road = sampleRoad(nx, nz);
-      const grain = (vHash2(gx, gz) - 0.5) * 0.08;
+      const grain = (vHash2(gx, gz) - 0.5) * 0.075;
+      const floraSeed = vHash2(gx * 1.7 + 13, gz * 2.3 + 7);
       let emissive = false;
 
       if (steps <= 1) {
-        // Abyssal ocean with crisp pixel holographic grid hairlines
+        // Rich sapphire-teal abyssal ocean with crisp pixel holographic grid hairlines
         const isGrid = gx % 8 === 0 || gz % 8 === 0;
         if (isGrid) {
-          tmpColor.setRGB(0.11, 0.42, 0.52);
+          tmpColor.setRGB(0.08, 0.36, 0.48);
           emissive = true;
         } else {
-          tmpColor.setRGB(0.06 + grain * 0.15, 0.16 + grain * 0.25, 0.24 + grain * 0.3);
+          tmpColor.setRGB(0.032 + grain * 0.12, 0.105 + grain * 0.18, 0.185 + grain * 0.22);
         }
-      } else if (river > 0.45 && h < 0.96) {
-        tmpColor.setRGB(0.14, 0.48, 0.62);
+      } else if (steps === 2 && h < 0.21) {
+        // Jewel-tone shallow turquoise coastal reef shelf
+        const foam = vHash2(gx * 3.1, gz * 1.9) > 0.85;
+        if (foam) {
+          tmpColor.setRGB(0.24, 0.56, 0.64);
+        } else {
+          tmpColor.setRGB(0.06 + grain * 0.15, 0.27 + grain * 0.2, 0.38 + grain * 0.25);
+        }
+      } else if (river > 0.42 && h < 0.88) {
+        tmpColor.setRGB(0.1, 0.44, 0.6);
         emissive = true;
       } else if (steps <= 3) {
-        // Wet slate & golden-brown shoreline
-        tmpColor.setRGB(0.32 + grain, 0.29 + grain, 0.22 + grain * 0.7);
-      } else if (road > 0.38 && steps >= 3 && river < 0.45) {
-        // Worn ochre dirt road
-        tmpColor.setRGB(0.5 + grain, 0.4 + grain, 0.27 + grain * 0.7);
-      } else if (steps <= 7) {
-        // Realistic dark moss meadow
-        const t = (steps - 3) / 4;
-        tmpColor.setRGB(0.18 + t * 0.05 + grain, 0.27 + t * 0.05 + grain, 0.15 + grain * 0.5);
-      } else if (steps <= 12) {
-        // Highland pine heath & scree rock
-        const t = (steps - 7) / 5;
-        tmpColor.setRGB(0.24 + t * 0.12 + grain, 0.25 + t * 0.09 + grain, 0.19 + t * 0.1 + grain);
-      } else if (steps <= 16) {
-        // Dark granite alpine cliff rock
-        const t = (steps - 12) / 4;
-        tmpColor.setRGB(0.36 + t * 0.12 + grain, 0.35 + t * 0.12 + grain, 0.34 + t * 0.14 + grain);
+        // Warm golden-ochre pebble beach & damp sandy banks
+        tmpColor.setRGB(0.32 + grain, 0.24 + grain, 0.14 + grain * 0.6);
+      } else if (road > 0.36 && steps >= 3 && river < 0.42) {
+        // Rich terracotta-ochre cobblestone / dirt trade road
+        const stone = floraSeed > 0.78 ? 0.05 : 0;
+        tmpColor.setRGB(0.41 + grain + stone, 0.29 + grain + stone * 0.75, 0.16 + grain * 0.6 + stone * 0.5);
+      } else if (steps <= 6) {
+        // Painted tabletop deep mossy emerald meadow with subtle wildflower flecks
+        const t = (steps - 3) / 3;
+        tmpColor.setRGB(0.12 + t * 0.055 + grain, 0.22 + t * 0.065 + grain, 0.085 + grain * 0.45);
+        if (floraSeed > 0.962) {
+          tmpColor.setRGB(0.62, 0.52, 0.18); // golden meadow blossom
+        } else if (floraSeed > 0.938 && floraSeed <= 0.95) {
+          tmpColor.setRGB(0.24, 0.36, 0.13); // rich clover patch
+        }
+      } else if (steps <= 9) {
+        // Highland pine heath & weathered stone scrub
+        const t = (steps - 6) / 3;
+        tmpColor.setRGB(0.18 + t * 0.09 + grain, 0.21 + t * 0.07 + grain, 0.13 + t * 0.08 + grain);
+      } else if (steps <= 13) {
+        // Dark weathered slate-granite alpine cliff rock
+        const t = (steps - 9) / 4;
+        tmpColor.setRGB(0.29 + t * 0.12 + grain, 0.28 + t * 0.11 + grain, 0.28 + t * 0.13 + grain);
       } else {
-        // Snow-dusted peaks
-        tmpColor.setRGB(0.76 + grain * 0.4, 0.8 + grain * 0.4, 0.85 + grain * 0.4);
+        // Crisp snow-dusted alpine summits
+        tmpColor.setRGB(0.68 + grain * 0.3, 0.73 + grain * 0.3, 0.8 + grain * 0.3);
       }
 
       // Crisp holographic contour bands every 5 steps (warm amber major!)
-      if (steps >= 4 && steps % 5 === 0 && (gx + gz) % 2 === 0 && steps <= 15) {
+      if (steps >= 5 && steps % 5 === 0 && (gx + gz) % 2 === 0 && steps <= 15 && river < 0.42) {
         if (steps === 10) {
-          tmpColor.setRGB(0.84, 0.65, 0.28);
+          tmpColor.setRGB(0.84, 0.62, 0.22);
           emissive = true;
-        } else if (river < 0.45) {
+        } else {
           tmpColor.setRGB(
-            Math.min(1, tmpColor.r * 0.7 + 0.12),
-            Math.min(1, tmpColor.g * 0.7 + 0.34),
-            Math.min(1, tmpColor.b * 0.7 + 0.42)
+            Math.min(1, tmpColor.r * 0.75 + 0.08),
+            Math.min(1, tmpColor.g * 0.75 + 0.28),
+            Math.min(1, tmpColor.b * 0.75 + 0.36)
           );
         }
       }
@@ -340,28 +399,45 @@ export function buildTabletopWorld(
   terrainGroup.position.set(centerX, 0, centerZ);
   root.add(terrainGroup);
 
-  // 5. Raised Pure-Voxel Architectural Landmarks & Voxel Pine Forest!
-  const citadelX = centerX + 0.01 * width;
-  const citadelZ = centerZ - 0.02 * depth;
+  // 5. Raised Pure-Voxel Architectural Landmarks, Harbor Pier, Boulders & Pine Forest!
+  const citadelX = centerX + LANDMARK_CITADEL[0] * width;
+  const citadelZ = centerZ + LANDMARK_CITADEL[1] * depth;
   const citadelY = getTerrainHeightAt(citadelX, citadelZ);
   const citadel = buildVoxelCitadel(scale);
   citadel.position.set(citadelX, citadelY - 0.06, citadelZ);
   root.add(citadel);
 
-  const bridgeX = centerX - 0.15 * width;
-  const bridgeZ = centerZ + 0.18 * depth;
-  const bridgeY = getTerrainHeightAt(bridgeX, bridgeZ);
+  const bridgeX = centerX + LANDMARK_BRIDGE[0] * width;
+  const bridgeZ = centerZ + LANDMARK_BRIDGE[1] * depth;
+  const bridgeBankY = Math.max(
+    getTerrainHeightAt(bridgeX - 0.85, bridgeZ),
+    getTerrainHeightAt(bridgeX + 0.85, bridgeZ),
+    TERRAIN_BASE_Y + 2.5 * VOX_STEP_H
+  );
   const bridge = buildVoxelBridge(scale);
-  bridge.position.set(bridgeX, bridgeY - 0.04, bridgeZ);
-  bridge.rotation.y = 0.22;
+  bridge.position.set(bridgeX, bridgeBankY - 0.18, bridgeZ);
+  bridge.rotation.y = 0.12;
   root.add(bridge);
 
-  const stonesX = centerX - 0.29 * width;
-  const stonesZ = centerZ - 0.04 * depth;
+  const stonesX = centerX + LANDMARK_STONES[0] * width;
+  const stonesZ = centerZ + LANDMARK_STONES[1] * depth;
   const stones = buildVoxelStandingStones(stonesX, stonesZ, getTerrainHeightAt);
   root.add(stones);
 
-  // Merged voxel pine forest across slopes & highlands (zero smooth cones!)
+  // Charming miniature voxel wooden harbor pier & lantern posts at southern cove
+  const dockX = centerX + LANDMARK_DOCK[0] * width;
+  const dockZ = centerZ + LANDMARK_DOCK[1] * depth;
+  const dock = buildVoxelHarborDock();
+  dock.position.set(dockX, TERRAIN_BASE_Y + 2 * VOX_STEP_H + 0.02, dockZ);
+  root.add(dock);
+
+  // Tiny warm emissive lantern bollards flanking the bridge & citadel gate (zero extra point lights!)
+  buildVoxelTrailLanterns(root, metrics, getTerrainHeightAt);
+
+  // Instanced mossy granite boulders along cliff bases & riverbanks (1 draw call!)
+  buildVoxelBoulders(root, metrics, getTerrainHeightAt);
+
+  // Merged voxel pine forest across slopes & highlands (clears all repo spawn spots!)
   buildVoxelPineForest(root, metrics, getTerrainHeightAt);
 
   // 6. Square Pixelated Holographic Landing Reticle & Blocky Drop Beam
@@ -451,7 +527,7 @@ function buildTavernTable(
   tableD: number,
   centerX: number
 ) {
-  const tableX = centerX - 1.1;
+  const tableX = centerX - 0.6;
   const wood = createDetailedWoodTexture(48, 30, 19, 5, 3);
   const topMesh = new THREE.Mesh(
     new THREE.BoxGeometry(tableW, 0.72, tableD),
@@ -513,21 +589,26 @@ function buildTavernTable(
 // Cozy Pixel-Art D&D Tavern / Arcane Game House enclosing the whole scene!
 function buildTavernEnvironment(root: THREE.Group, metrics: MapMetrics) {
   const { centerX, tableW, tableD } = metrics;
-  const roomW = Math.max(48, tableW + 24);
-  const roomD = Math.max(40, tableD + 26);
+  const roomW = Math.max(58, tableW + 28);
+  const roomD = Math.max(46, tableD + 26);
   const floorY = -7.2;
-  const wallH = 25;
-  const roomX = centerX - 1.1;
+  const wallH = 32;
+  const roomX = centerX - 0.6;
   const roomZ = -1.0;
+  // Keep back fireplace wall cozy while pushing front wall well behind mobile portrait & max zoom cameras
+  const backWallZ = roomZ - roomD / 2;
+  const frontWallZ = Math.max(roomZ + roomD / 2, 44);
+  const fullSpanD = frontWallZ - backWallZ;
+  const spanCenterZ = (frontWallZ + backWallZ) / 2;
 
   // Cobblestone flagstone tavern floor
   const floorTex = createTavernFloorTexture();
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(roomW, roomD),
+    new THREE.PlaneGeometry(roomW, fullSpanD),
     new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.94, metalness: 0.04 })
   );
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(roomX, floorY, roomZ);
+  floor.position.set(roomX, floorY, spanCenterZ);
   floor.receiveShadow = true;
   root.add(floor);
 
@@ -556,43 +637,43 @@ function buildTavernEnvironment(root: THREE.Group, metrics: MapMetrics) {
   });
 
   const backWall = new THREE.Mesh(new THREE.BoxGeometry(roomW, wallH, 0.8), wallMat);
-  backWall.position.set(roomX, floorY + wallH / 2, roomZ - roomD / 2);
+  backWall.position.set(roomX, floorY + wallH / 2, backWallZ);
   backWall.receiveShadow = true;
   root.add(backWall);
 
   const frontWall = new THREE.Mesh(new THREE.BoxGeometry(roomW, wallH, 0.8), wallMat);
-  frontWall.position.set(roomX, floorY + wallH / 2, roomZ + roomD / 2);
+  frontWall.position.set(roomX, floorY + wallH / 2, frontWallZ);
   root.add(frontWall);
 
-  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.8, wallH, roomD), sideWallMat);
-  leftWall.position.set(roomX - roomW / 2, floorY + wallH / 2, roomZ);
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.8, wallH, fullSpanD), sideWallMat);
+  leftWall.position.set(roomX - roomW / 2, floorY + wallH / 2, spanCenterZ);
   leftWall.receiveShadow = true;
   root.add(leftWall);
 
-  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.8, wallH, roomD), sideWallMat);
-  rightWall.position.set(roomX + roomW / 2, floorY + wallH / 2, roomZ);
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.8, wallH, fullSpanD), sideWallMat);
+  rightWall.position.set(roomX + roomW / 2, floorY + wallH / 2, spanCenterZ);
   rightWall.receiveShadow = true;
   root.add(rightWall);
 
   // Dark timber plank ceiling with exposed oak rafters
   const ceilWood = createDetailedWoodTexture(34, 22, 14, 6, 4);
   const ceiling = new THREE.Mesh(
-    new THREE.PlaneGeometry(roomW, roomD),
+    new THREE.PlaneGeometry(roomW, fullSpanD),
     new THREE.MeshStandardMaterial({ map: ceilWood.map, roughness: 0.94 })
   );
   ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(roomX, floorY + wallH, roomZ);
+  ceiling.position.set(roomX, floorY + wallH, spanCenterZ);
   root.add(ceiling);
 
   // Exposed structural timber posts & cross rafters
   for (let i = -2; i <= 2; i++) {
     const px = roomX + i * (roomW / 5);
     const postB = new THREE.Mesh(new THREE.BoxGeometry(0.9, wallH, 0.9), beamMat);
-    postB.position.set(px, floorY + wallH / 2, roomZ - roomD / 2 + 0.55);
+    postB.position.set(px, floorY + wallH / 2, backWallZ + 0.55);
     const postF = postB.clone();
-    postF.position.z = roomZ + roomD / 2 - 0.55;
-    const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.95, roomD), beamMat);
-    rafter.position.set(px, floorY + wallH - 0.55, roomZ);
+    postF.position.z = frontWallZ - 0.55;
+    const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.95, fullSpanD), beamMat);
+    rafter.position.set(px, floorY + wallH - 0.55, spanCenterZ);
     root.add(postB, postF, rafter);
   }
 
@@ -988,7 +1069,117 @@ function buildVoxelStandingStones(
   return g;
 }
 
-// Pure-voxel stepped pine trees instanced into ONE single draw call (56x fewer draw calls!)
+// Miniature wooden harbor pier & moored rowboat on the southern bay
+function buildVoxelHarborDock(): THREE.Group {
+  const vg = new VoxelGrid();
+  const oak = 0x5c3d24;
+  const darkOak = 0x3b2616;
+  const rope = 0xa8926a;
+  // Wooden walkway deck anchored firmly into sandy beach and extending into shallow bay
+  vg.fillBox(-1, 1, -6, 1, 1, 4, oak, 'matte', 0.05);
+  // Corner pier pilings
+  vg.fillBox(-1, -1, -5, -1, 2, -5, darkOak, 'matte');
+  vg.fillBox(1, -1, -5, 1, 2, -5, darkOak, 'matte');
+  vg.fillBox(-1, -1, 0, -1, 2, 0, darkOak, 'matte');
+  vg.fillBox(1, -1, 0, 1, 2, 0, darkOak, 'matte');
+  vg.fillBox(-1, -1, 4, -1, 2, 4, darkOak, 'matte');
+  vg.fillBox(1, -1, 4, 1, 2, 4, darkOak, 'matte');
+  vg.set(1, 3, 4, 0xffcf6e, 'emissive'); // pier lantern cap
+  // Tiny moored skiff beside the dock
+  vg.fillBox(3, 0, 1, 4, 0, 4, darkOak, 'matte', 0.04);
+  vg.set(3, 1, 1, oak, 'matte');
+  vg.set(4, 1, 1, oak, 'matte');
+  vg.set(3, 1, 4, oak, 'matte');
+  vg.set(4, 1, 4, oak, 'matte');
+  vg.set(2, 1, 3, rope, 'matte');
+  return vg.buildGroup({ voxelSize: 0.072, castShadow: true, receiveShadow: true });
+}
+
+// Tiny warm lantern bollards along main road junctions (zero extra point lights)
+function buildVoxelTrailLanterns(
+  root: THREE.Group,
+  metrics: MapMetrics,
+  getH: (x: number, z: number) => number
+) {
+  const { width, depth, centerX, centerZ } = metrics;
+  const lanternCoords: Array<[number, number]> = [
+    [-0.03, 0.11],
+    [0.05, 0.11],
+    [-0.13, 0.16],
+    [-0.01, 0.2],
+  ];
+  const vg = new VoxelGrid();
+  vg.fillBox(0, 0, 0, 0, 2, 0, 0x3b2616, 'matte');
+  vg.set(0, 3, 0, 0x262930, 'metal');
+  vg.set(0, 4, 0, 0xffd166, 'emissive');
+  for (const [nx, nz] of lanternCoords) {
+    const x = centerX + nx * width;
+    const z = centerZ + nz * depth;
+    const post = vg.buildGroup({ voxelSize: 0.055, castShadow: false, receiveShadow: false });
+    post.position.set(x, getH(x, z) - 0.01, z);
+    root.add(post);
+  }
+}
+
+// Instanced mossy granite boulders scattered along cliff bases & riverbanks (1 draw call)
+function buildVoxelBoulders(
+  root: THREE.Group,
+  metrics: MapMetrics,
+  getH: (x: number, z: number) => number
+) {
+  const { width, depth, centerX, centerZ } = metrics;
+  const placements: Array<{ x: number; y: number; z: number; scale: number; rotY: number }> = [];
+  for (let i = 0; i < 95 && placements.length < 28; i++) {
+    const r1 = Math.sin(i * 93.7 + 2.1) * 43758.5453;
+    const r2 = Math.sin(i * 219.3 + 5.7) * 43758.5453;
+    const nx = (r1 - Math.floor(r1) - 0.5) * 0.86;
+    const nz = (r2 - Math.floor(r2) - 0.5) * 0.82;
+    const h = sampleRawHeight(nx, nz);
+    const road = sampleRoad(nx, nz);
+    const distKeep = Math.hypot((nx - LANDMARK_CITADEL[0]) / 0.16, (nz - LANDMARK_CITADEL[1]) / 0.15);
+    const distSpots = DEFAULT_NORM_SPOTS.some(
+      ([sx, sz]) => Math.hypot(nx - sx, nz - sz) < 0.075
+    );
+    if (h < 0.28 || h > 1.25 || road > 0.18 || distKeep < 1.0 || distSpots) continue;
+    const x = centerX + nx * width;
+    const z = centerZ + nz * depth;
+    const y = getH(x, z);
+    placements.push({
+      x,
+      y: y - 0.02,
+      z,
+      scale: 0.72 + ((i * 19) % 5) * 0.14,
+      rotY: ((i * 13) % 4) * (Math.PI / 2),
+    });
+  }
+  if (placements.length === 0) return;
+
+  const vg = new VoxelGrid();
+  vg.fillBox(-1, 0, -1, 1, 0, 1, 0x4f4b46, 'matte', 0.06);
+  vg.set(0, 1, 0, 0x625d56, 'matte', 0.05);
+  vg.set(1, 0, 0, 0x3f5838, 'matte', 0.04); // moss cap
+  const protoGroup = vg.buildGroup({ voxelSize: 0.085, castShadow: false, receiveShadow: true });
+  const protoMesh = protoGroup.children[0] as THREE.Mesh | undefined;
+  if (!protoMesh) return;
+
+  const inst = new THREE.InstancedMesh(protoMesh.geometry, protoMesh.material, placements.length);
+  inst.userData.sharedMaterial = true;
+  inst.receiveShadow = true;
+  inst.castShadow = false;
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < placements.length; i++) {
+    const p = placements[i];
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(0, p.rotY, 0);
+    dummy.scale.set(p.scale, p.scale * 0.85, p.scale);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  root.add(inst);
+}
+
+// Pure-voxel stepped pine trees instanced into ONE single draw call (68x fewer draw calls!)
 function buildVoxelPineForest(
   root: THREE.Group,
   metrics: MapMetrics,
@@ -996,31 +1187,46 @@ function buildVoxelPineForest(
 ) {
   const { width, depth, centerX, centerZ } = metrics;
   const trunk = 0x452d1d;
-  const pine1 = 0x2c472b;
-  const pine2 = 0x3b5c36;
-  const pineTop = 0x4d7343;
+  const pine1 = 0x2a4529;
+  const pine2 = 0x395a34;
+  const pineTop = 0x4c7242;
 
   const placements: Array<{ x: number; y: number; z: number; scale: number; rotY: number }> = [];
-  for (let i = 0; i < 150 && placements.length < 56; i++) {
+  for (let i = 0; i < 340 && placements.length < 82; i++) {
     const r1 = Math.sin(i * 127.1 + 1.3) * 43758.5453;
     const r2 = Math.sin(i * 311.7 + 4.9) * 43758.5453;
-    const nx = (r1 - Math.floor(r1) - 0.5) * 0.84;
-    const nz = (r2 - Math.floor(r2) - 0.5) * 0.8;
+    const nx = (r1 - Math.floor(r1) - 0.5) * 0.88;
+    const nz = (r2 - Math.floor(r2) - 0.5) * 0.84;
     const h = sampleRawHeight(nx, nz);
     const river = sampleRiver(nx, nz);
     const road = sampleRoad(nx, nz);
-    const distKeep = Math.hypot(nx / 0.2, (nz + 0.02) / 0.18);
-    const distStones = Math.hypot(nx + 0.29, nz + 0.04);
+    const distKeep = Math.hypot((nx - LANDMARK_CITADEL[0]) / 0.165, (nz - LANDMARK_CITADEL[1]) / 0.155);
+    const distStones = Math.hypot(nx - LANDMARK_STONES[0], nz - LANDMARK_STONES[1]);
+    const distBridge = Math.hypot(nx - LANDMARK_BRIDGE[0], nz - LANDMARK_BRIDGE[1]);
+    const distDock = Math.hypot(nx - LANDMARK_DOCK[0], nz - LANDMARK_DOCK[1]);
+    const nearRepoSpot = DEFAULT_NORM_SPOTS.some(
+      ([sx, sz]) => Math.hypot((nx - sx) / 0.088, (nz - sz) / 0.095) < 1.0
+    );
 
-    if (h < 0.26 || h > 0.94 || river > 0.2 || road > 0.2 || distKeep < 1.0 || distStones < 0.11) {
+    if (
+      h < 0.27 ||
+      h > 0.98 ||
+      river > 0.18 ||
+      road > 0.18 ||
+      distKeep < 1.0 ||
+      distStones < 0.095 ||
+      distBridge < 0.09 ||
+      distDock < 0.095 ||
+      nearRepoSpot
+    ) {
       continue;
     }
 
     const x = centerX + nx * width;
     const z = centerZ + nz * depth;
     const y = getH(x, z);
-    const vs = 0.068 + ((i * 23) % 5) * 0.011;
-    placements.push({ x, y: y - 0.01, z, scale: vs / 0.085, rotY: ((i * 17) % 4) * (Math.PI / 2) });
+    const vs = 0.056 + ((i * 23) % 5) * 0.009;
+    placements.push({ x, y: y - 0.01, z, scale: vs / 0.082, rotY: ((i * 17) % 4) * (Math.PI / 2) });
   }
 
   if (placements.length === 0) return;
@@ -1033,7 +1239,7 @@ function buildVoxelPineForest(
   vg.set(0, 6, 0, pineTop, 'matte');
   vg.set(0, 7, 0, pineTop, 'matte');
 
-  const protoGroup = vg.buildGroup({ voxelSize: 0.085, castShadow: false, receiveShadow: true });
+  const protoGroup = vg.buildGroup({ voxelSize: 0.082, castShadow: false, receiveShadow: true });
   const protoMesh = protoGroup.children[0] as THREE.Mesh | undefined;
   if (!protoMesh) return;
 
@@ -1055,20 +1261,20 @@ function buildVoxelPineForest(
   root.add(inst);
 }
 
-// Square pixelated holographic landing reticle
+// Square pixelated holographic landing reticle (matched to shrunk miniature plinth!)
 function buildPixelReticle(): THREE.Group {
   const g = new THREE.Group();
   const outer = new THREE.Shape();
-  outer.moveTo(-0.62, -0.62);
-  outer.lineTo(0.62, -0.62);
-  outer.lineTo(0.62, 0.62);
-  outer.lineTo(-0.62, 0.62);
+  outer.moveTo(-0.48, -0.48);
+  outer.lineTo(0.48, -0.48);
+  outer.lineTo(0.48, 0.48);
+  outer.lineTo(-0.48, 0.48);
   outer.closePath();
   const h1 = new THREE.Path();
-  h1.moveTo(-0.52, -0.52);
-  h1.lineTo(-0.52, 0.52);
-  h1.lineTo(0.52, 0.52);
-  h1.lineTo(0.52, -0.52);
+  h1.moveTo(-0.4, -0.4);
+  h1.lineTo(-0.4, 0.4);
+  h1.lineTo(0.4, 0.4);
+  h1.lineTo(0.4, -0.4);
   h1.closePath();
   outer.holes.push(h1);
 
@@ -1313,8 +1519,8 @@ function buildVoxelTableProps(
   cv.set(0, 18, 0, 0xffa630, 'emissive');
 
   const candle = cv.buildGroup({ voxelSize: 0.125, castShadow: true, receiveShadow: true });
-  candle.position.set(centerX - width / 2 - 1.15, 0, centerZ - depth / 2 - 0.35);
-  const steadyGlow = new THREE.PointLight(0xffb563, 20, 26, 1.35);
+  candle.position.set(centerX - width / 2 - 1.55, 0, centerZ - depth / 2 - 0.55);
+  const steadyGlow = new THREE.PointLight(0xffb563, 22, 30, 1.3);
   steadyGlow.position.set(0, 2.35, 0);
   candle.add(steadyGlow);
   root.add(candle);
@@ -1416,7 +1622,7 @@ function buildVoxelTableProps(
   mv.fillBox(4, 2, 0, 4, 3, 0, oak, 'matte');
   mv.fillBox(3, 1, 0, 4, 1, 0, oak, 'matte');
   const mug = mv.buildGroup({ voxelSize: 0.175, castShadow: true, receiveShadow: true });
-  mug.position.set(rightEdge + 2.35, 0, centerZ + 0.35);
+  mug.position.set(rightEdge + 2.55, 0, centerZ + 0.95);
   mug.rotation.y = -0.5;
   root.add(mug);
 

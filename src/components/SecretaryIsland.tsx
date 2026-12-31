@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronUp, RotateCcw, Search, Send } from 'lucide-react';
+import { RotateCcw, Send, X } from 'lucide-react';
 import { CERTIFICATIONS } from '../data/certifications';
 import { PROFILE } from '../data/profile';
 import { dndAudio } from '../lib/dndAudio';
+import {
+  buildContextualFairyGreeting,
+  type ContextualHoverTarget,
+} from '../lib/fairyDialogue';
 import { buildLocalSecretaryReply } from '../lib/secretaryFaq';
 import type { ProjectRepo } from '../types/portfolio';
-import { PixelScroll } from './PixelScroll';
+import { TinkerFairySprite, TinkerPortraitBadge, type TinkerMood } from './TinkerFairySprite';
 
 interface ChatBubble {
   id: number;
@@ -17,16 +21,19 @@ interface SecretaryIslandProps {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   projects: ProjectRepo[];
+  hoveredProp?: ContextualHoverTarget | null;
   obscured?: boolean;
   onOpenProfile?: () => void;
   onOpenBook?: () => void;
+  onOpenResume?: () => void;
+  onThinkingChange?: (thinking: boolean) => void;
 }
 
 const WELCOME_MESSAGE: ChatBubble = {
   id: 0,
   role: 'assistant',
   content:
-    "Greetings! I'm Stephen's personal secretary. Ask me about who he is, his projects, skills, availability, or how to get in touch.",
+    "Hi there! I'm Stephen's fairy guide. Ask me about his projects, skills, experience, or how to reach him.",
 };
 
 const QUICK_PROMPTS = [
@@ -41,20 +48,29 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
   expanded,
   onExpandedChange,
   projects,
+  hoveredProp = null,
   obscured = false,
   onOpenProfile,
   onOpenBook,
+  onOpenResume,
+  onThinkingChange,
 }) => {
   const [messages, setMessages] = useState<ChatBubble[]>([WELCOME_MESSAGE]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [apiAvailable, setApiAvailable] = useState<boolean | null>(null);
+  const [hoveringFairy, setHoveringFairy] = useState(false);
+  const [typingState, setTypingState] = useState<{ id: number; chars: number } | null>(null);
+  const [reducedMotion, setReducedMotion] = useState(false);
+
   const nextIdRef = useRef(1);
   const islandRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const fairyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -72,18 +88,32 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
   }, []);
 
   useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!mq) return;
+    setReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  useEffect(() => {
     if (expanded) {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [expanded, messages, loading, error]);
+  }, [expanded, messages, loading, error, typingState?.chars]);
+
+  useEffect(() => {
+    onThinkingChange?.(loading || typingState !== null);
+  }, [loading, typingState, onThinkingChange]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (typingTimerRef.current !== null) window.clearInterval(typingTimerRef.current);
     };
   }, []);
 
-  // Roll the scroll back up cleanly when clicking outside the island
+  // Close dialogue box smoothly when clicking outside the fairy + dialogue container
   useEffect(() => {
     if (!expanded) return;
     const handleOutside = (e: PointerEvent) => {
@@ -95,15 +125,78 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
     return () => window.removeEventListener('pointerdown', handleOutside);
   }, [expanded, onExpandedChange]);
 
+  // Focus message input right after opening the dialogue
+  useEffect(() => {
+    if (!expanded) return;
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus({ preventScroll: true });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [expanded]);
+
+  const stopTyping = (playDone = false) => {
+    if (typingTimerRef.current !== null) {
+      window.clearInterval(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    setTypingState(null);
+    if (playDone) dndAudio.playFairyDone();
+  };
+
+  const revealAssistantReply = (content: string) => {
+    const id = nextIdRef.current++;
+    setMessages((prev) => [...prev, { id, role: 'assistant', content }]);
+
+    if (typingTimerRef.current !== null) {
+      window.clearInterval(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+
+    if (reducedMotion || content.length <= 2) {
+      setTypingState(null);
+      dndAudio.playFairyDone();
+      return;
+    }
+
+    let chars = 0;
+    let tick = 0;
+    setTypingState({ id, chars: 0 });
+    typingTimerRef.current = window.setInterval(() => {
+      chars = Math.min(content.length, chars + 2);
+      tick++;
+      // Play delicate fairy dialogue blip on non-whitespace speech beats
+      const lastChar = content[Math.max(0, chars - 1)] ?? '';
+      if (tick % 2 === 1 && /\S/.test(lastChar)) {
+        dndAudio.playFairyBlip(tick);
+      }
+      if (chars >= content.length) {
+        if (typingTimerRef.current !== null) {
+          window.clearInterval(typingTimerRef.current);
+          typingTimerRef.current = null;
+        }
+        setTypingState(null);
+        dndAudio.playFairyDone();
+      } else {
+        setTypingState({ id, chars });
+      }
+    }, 20);
+  };
+
   const hasUserMessages = messages.some((m) => m.role === 'user');
 
-  const openIsland = (focusInput = false) => {
+  const toggleDialogue = () => {
     if (!expanded) {
+      dndAudio.playFairyGreet();
+    } else {
       dndAudio.playParchment();
-      onExpandedChange(true);
     }
-    if (focusInput) {
-      inputRef.current?.focus();
+    onExpandedChange(!expanded);
+  };
+
+  const openDialogue = () => {
+    if (!expanded) {
+      dndAudio.playFairyGreet();
+      onExpandedChange(true);
     }
   };
 
@@ -111,12 +204,12 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
     const trimmed = rawText.trim();
     if (!trimmed || loading) return;
     if (trimmed.length > 1000) {
-      openIsland(false);
+      openDialogue();
       setError('Please keep your message under 1,000 characters.');
       return;
     }
 
-    openIsland(false);
+    openDialogue();
     setError(null);
     setInput('');
 
@@ -129,17 +222,10 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
     const nextHistory = [...messages, userBubble];
     setMessages(nextHistory);
 
-    // When live AI chat is offline, answer immediately from verified local portfolio facts
+    // When live AI chat is offline, reply immediately from verified local portfolio facts
     if (apiAvailable === false) {
       const localReply = buildLocalSecretaryReply(trimmed, PROFILE, projects, CERTIFICATIONS);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextIdRef.current++,
-          role: 'assistant',
-          content: localReply,
-        },
-      ]);
+      revealAssistantReply(localReply);
       return;
     }
 
@@ -169,31 +255,17 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
         if (res.status === 503) {
           setApiAvailable(false);
           const localReply = buildLocalSecretaryReply(trimmed, PROFILE, projects, CERTIFICATIONS);
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: nextIdRef.current++,
-              role: 'assistant',
-              content: localReply,
-            },
-          ]);
+          revealAssistantReply(localReply);
           return;
         }
         setError(data.error || 'Unable to get a reply right now. Please try again.');
         return;
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextIdRef.current++,
-          role: 'assistant',
-          content: data.reply!.trim(),
-        },
-      ]);
+      revealAssistantReply(data.reply.trim());
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      setError('Could not connect to the secretary right now. Please try again.');
+      setError('Could not connect right now. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -202,7 +274,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) {
-      openIsland(true);
+      inputRef.current?.focus();
       return;
     }
     void sendMessage(input);
@@ -210,6 +282,7 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
 
   const handleClear = () => {
     abortRef.current?.abort();
+    stopTyping(false);
     setLoading(false);
     setError(null);
     setInput('');
@@ -221,152 +294,216 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
     return null;
   }
 
+  const isTyping = typingState !== null;
+  const fairyMood: TinkerMood =
+    loading || isTyping
+      ? 'thinking'
+      : expanded
+        ? 'open'
+        : hoveringFairy
+          ? 'hover'
+          : 'idle';
+
+  const contextualGreeting = !expanded ? buildContextualFairyGreeting(hoveredProp) : null;
+
   return (
     <aside
       ref={islandRef}
-      aria-label="Personal secretary chat"
-      className={`fixed top-[144px] left-4 right-4 sm:left-auto sm:top-5 sm:right-6 z-30 flex flex-col items-stretch sm:items-end dnd-island-width ${
-        expanded ? 'sm:w-[410px]' : 'sm:w-[320px]'
-      }`}
+      aria-label="Fairy guide conversation"
+      className="fixed top-3.5 right-3 sm:top-4 sm:right-5 z-30 flex flex-col items-end pointer-events-none"
     >
-      {/* Smooth Downward-Unfurling Vertical Scroll Drawer (pushes the typing bar down as it unrolls!) */}
-      <div
-        className="dnd-unfurl-shell w-full px-1.5 sm:px-2"
-        data-open={expanded ? 'true' : 'false'}
-        aria-hidden={!expanded}
+      {/* Pinned Top-Right Semi-3D Tinker Bell Sprite Trigger (patrols upper-right corner when idle) */}
+      <button
+        ref={fairyTriggerRef}
+        type="button"
+        onClick={toggleDialogue}
+        onMouseEnter={() => setHoveringFairy(true)}
+        onMouseLeave={() => setHoveringFairy(false)}
+        aria-expanded={expanded}
+        aria-label={expanded ? 'Close fairy guide chat' : "Ask Stephen's fairy guide a question"}
+        className="pointer-events-auto group flex flex-col items-center cursor-pointer will-change-transform focus-visible:outline-2 focus-visible:outline-[#f5d06a] focus-visible:outline-offset-4 bg-transparent border-0 p-0"
       >
-        <div className="dnd-unfurl-inner">
-          <PixelScroll
-            variant="vertical"
-            className="w-full"
-            style={{ padding: '24px 28px 26px' }}
-            innerClassName="flex flex-col gap-2.5"
+        <TinkerFairySprite
+          mood={fairyMood}
+          flightTargetRef={fairyTriggerRef}
+          className="w-[74px] h-[81px] sm:w-[116px] sm:h-[126px]"
+        />
+        {!expanded && (
+          <span
+            className="relative z-10 -mt-1.5 inline-flex items-center px-2 py-0.5 bg-[#1b140f]/92 border-2 border-[#d8ae56] dnd-pixel-label text-[7px] sm:text-[8px] text-[#fff2c4] tracking-wider whitespace-nowrap transition-colors group-hover:bg-[#2a3f28] group-hover:border-[#9ee85a]"
+            style={{ boxShadow: '0 2px 0 rgba(12, 7, 4, 0.78)' }}
           >
-            {/* Scroll Header Controls */}
-            <div className="flex items-center justify-between gap-2 pb-1.5 border-b-2 border-dashed border-[#8f4c1e]">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className={`inline-block w-2 h-2 rounded-full shrink-0 ${
-                    apiAvailable === false
-                      ? 'bg-[#b45309] border border-[#78350f]'
-                      : apiAvailable === true
-                        ? 'bg-[#15803d] border border-[#14532d]'
-                        : 'bg-[#a87b44]'
-                  }`}
-                  title={
-                    apiAvailable === false
-                      ? 'Chat offline right now'
-                      : apiAvailable === true
-                        ? 'Chat online'
-                        : 'Checking availability'
-                  }
-                  aria-hidden="true"
-                />
-                <p className="dnd-pixel-label text-[8px] text-[#7c1f1a] whitespace-nowrap">
-                  {apiAvailable === false ? 'SECRETARY · QUICK FAQ' : 'PERSONAL SECRETARY'}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {hasUserMessages && (
-                  <button
-                    type="button"
-                    tabIndex={expanded ? 0 : -1}
-                    onClick={handleClear}
-                    className="dnd-parch-btn dnd-pixel-label inline-flex items-center gap-1 px-2 py-0.5 text-[7px] cursor-pointer whitespace-nowrap"
-                    aria-label="Clear conversation"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    <span>Clear</span>
-                  </button>
-                )}
+            ASK ME
+          </span>
+        )}
+      </button>
+
+      {/* Contextual Prop Hover Greeting Bubble (shown silently when hovering 3D props!) */}
+      {contextualGreeting && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="dnd-dialogue-pop pointer-events-none relative mt-2 max-w-[238px] sm:max-w-[260px] px-3 py-2 bg-[#1e1510]/94 border-2 border-[#d8ae56] text-[#fbf1dc] font-mono text-[11px] leading-snug"
+          style={{
+            boxShadow:
+              'inset 0 0 0 1px rgba(255, 240, 186, 0.16), 0 8px 18px rgba(8, 4, 2, 0.56)',
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="absolute -top-[7px] right-8 w-3 h-3 bg-[#1e1510] border-t-2 border-l-2 border-[#d8ae56] rotate-45"
+          />
+          {contextualGreeting}
+        </div>
+      )}
+
+      {/* RPG Fairy Conversation Dialogue Box (replaces the scroll completely!) */}
+      {expanded && (
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label="Conversation with Fairy Guide"
+          className="dnd-dialogue-pop pointer-events-auto relative mt-2 sm:mt-1.5 w-[min(calc(100vw-1.5rem),400px)] sm:w-[400px] bg-[#1e1510]/96 border-[3px] border-[#d8ae56] text-[#faf0d8]"
+          style={{
+            boxShadow:
+              'inset 0 0 0 2px rgba(255, 240, 186, 0.14), 0 12px 28px rgba(8, 4, 2, 0.62)',
+          }}
+        >
+          {/* Crisp Pixel Speech-Bubble Tail pointing straight up at Tinker Bell */}
+          <span
+            aria-hidden="true"
+            className="absolute -top-[11px] right-7 sm:right-11 w-4 h-4 bg-[#1e1510] border-t-[3px] border-l-[3px] border-[#d8ae56] rotate-45"
+          />
+
+          {/* Dialogue Header: Speaker Portrait Name + Controls (clean unboxed metadata) */}
+          <div className="relative z-10 flex items-center justify-between gap-2 px-4 py-2.5 border-b-2 border-[#6e5028]/80 bg-[#281b13]/92">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="dnd-pixel-text text-[15px] font-bold text-[#ffe899] whitespace-nowrap leading-none">
+                Fairy Guide
+              </span>
+              {apiAvailable === false && (
+                <>
+                  <span className="text-[#9e7d47] text-xs" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono text-[10px] text-[#e5cf9d] whitespace-nowrap">
+                    Quick FAQ
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {hasUserMessages && (
                 <button
                   type="button"
-                  tabIndex={expanded ? 0 : -1}
-                  onClick={() => onExpandedChange(false)}
-                  className="dnd-parch-btn dnd-pixel-label inline-flex items-center gap-1 px-2 py-0.5 text-[7px] cursor-pointer whitespace-nowrap"
-                  aria-label="Roll up secretary scroll"
+                  onClick={handleClear}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono text-[#e8d6ad] hover:text-[#fff6d9] hover:bg-[#3a281d] cursor-pointer whitespace-nowrap transition-colors"
+                  aria-label="Clear conversation"
+                  title="Start a new chat"
                 >
-                  <ChevronUp className="w-3 h-3" />
-                  <span>Roll Up</span>
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  <span>Clear</span>
                 </button>
-              </div>
-            </div>
-
-            {/* Conversation Ledger (hidden while offline with no conversation so copy stays honest) */}
-            {(apiAvailable !== false || hasUserMessages) && (
-              <div
-                className="overflow-y-auto max-h-[min(320px,calc(100vh-300px))] pr-1 space-y-2.5 p-2.5 border-[3px] border-[#633312] bg-[#e5b86f]/70"
-                style={{ boxShadow: 'inset 2px 2px 0 rgba(78, 38, 12, 0.22)' }}
-                aria-live="polite"
+              )}
+              <button
+                type="button"
+                onClick={() => onExpandedChange(false)}
+                className="inline-flex items-center justify-center w-7 h-7 text-[#e8d6ad] hover:text-[#fff6d9] hover:bg-[#3a281d] cursor-pointer transition-colors"
+                aria-label="Close fairy dialogue"
+                title="Close (Esc)"
               >
-                {messages.map((msg) => {
-                  const isUser = msg.role === 'user';
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-                    >
-                      <span className="dnd-pixel-label text-[6px] text-[#5e2d0e] mb-0.5 px-0.5">
-                        {isUser ? 'VISITOR' : 'SECRETARY'}
-                      </span>
-                      <div
-                        className={`max-w-[92%] px-3 py-2 border-[2px] dnd-pixel-body text-[12px] leading-relaxed whitespace-pre-wrap break-words ${
-                          isUser
-                            ? 'bg-[#8c231b] text-[#fae8be] border-[#4a140c]'
-                            : 'bg-[#f8e0aa] text-[#2c1507] border-[#783c16]'
-                        }`}
-                        style={{
-                          boxShadow: isUser
-                            ? 'inset 2px 2px 0 #c94638, 2px 2px 0 #4a140c'
-                            : 'inset 2px 2px 0 #fff5d8, 2px 2px 0 #633312',
-                        }}
-                      >
-                        {msg.content}
-                      </div>
-                    </div>
-                  );
-                })}
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
 
-                {loading && (
-                  <div className="flex flex-col items-start">
-                    <span className="dnd-pixel-label text-[6px] text-[#5e2d0e] mb-0.5 px-0.5">
-                      SECRETARY
-                    </span>
-                    <div className="px-3 py-1.5 border-[2px] border-[#783c16] bg-[#f8e0aa] dnd-pixel-label text-[7px] text-[#7c1f1a]">
-                      Consulting the archives...
+          {/* Dialogue Message Log */}
+          <div
+            className="overflow-y-auto max-h-[min(320px,calc(100vh-290px))] px-4 py-3 space-y-3"
+            aria-live="polite"
+          >
+            {messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              if (isUser) {
+                return (
+                  <div key={msg.id} className="flex justify-end">
+                    <div className="max-w-[85%] px-3 py-2 bg-[#23472d] border-2 border-[#5fa858] text-[#f5f4e9] text-[13px] leading-relaxed whitespace-pre-wrap break-words font-mono">
+                      {msg.content}
                     </div>
                   </div>
-                )}
-
-                {error && (
+                );
+              }
+              const isThisTyping = typingState?.id === msg.id;
+              const shownContent = isThisTyping
+                ? msg.content.slice(0, typingState.chars)
+                : msg.content;
+              return (
+                <div key={msg.id} className="flex items-start gap-2.5">
+                  <TinkerPortraitBadge className="w-8 h-8 mt-0.5" />
                   <div
-                    role="alert"
-                    className="px-2.5 py-2 border-[2px] border-[#59120c] bg-[#f7d3c8] text-[#59120c] dnd-pixel-body text-[11px] leading-snug"
+                    onClick={isThisTyping ? () => stopTyping(true) : undefined}
+                    title={isThisTyping ? 'Click to show full reply' : undefined}
+                    className={`min-w-0 flex-1 px-3 py-2 bg-[#2b2017] border-2 border-[#8c6b39] text-[#fbf1dc] text-[13px] leading-relaxed whitespace-pre-wrap break-words font-mono ${
+                      isThisTyping ? 'cursor-pointer' : ''
+                    }`}
                   >
-                    {error}
+                    <span className="sr-only">{msg.content}</span>
+                    <span aria-hidden="true">
+                      {shownContent}
+                      {isThisTyping && (
+                        <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-[#ffe899] align-middle" />
+                      )}
+                    </span>
                   </div>
-                )}
+                </div>
+              );
+            })}
 
-                <div ref={scrollEndRef} />
+            {loading && (
+              <div className="flex items-start gap-2.5">
+                <TinkerPortraitBadge className="w-8 h-8 mt-0.5" />
+                <div className="px-3 py-2 bg-[#2b2017] border-2 border-[#8c6b39] text-[#ffe899] font-mono text-[12px]">
+                  Looking that up...
+                </div>
               </div>
             )}
 
-            {/* Honest Offline Notice with Local FAQ Mode + Direct Recruiter Navigation */}
+            {error && (
+              <div
+                role="alert"
+                className="px-3 py-2 bg-[#4a1e18] border-2 border-[#cf6855] text-[#fde4de] font-mono text-[12px] leading-snug"
+              >
+                {error}
+              </div>
+            )}
+
+            {/* Honest Offline Note + Direct Navigation */}
             {apiAvailable === false && (
-              <div className="px-3 py-2 border-[2px] border-[#8f4c1e] bg-[#f6dfb0] text-[#3c1e0a] dnd-pixel-body text-[11px] leading-snug space-y-2">
+              <div className="px-3 py-2.5 bg-[#291e14] border border-[#94723d]/70 text-[#e8d5ad] font-mono text-[11px] leading-relaxed space-y-2">
                 <p>
-                  Live AI chat is offline, so I&apos;m answering instantly from Stephen&apos;s verified local profile.
+                  Live AI chat is offline, so I&apos;m answering right away from Stephen&apos;s verified local profile.
                 </p>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
+                  {onOpenResume && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExpandedChange(false);
+                        onOpenResume();
+                      }}
+                      className="px-2.5 py-1 bg-[#2e6338] border border-[#7ad46b] text-[#f4fced] font-mono text-[11px] cursor-pointer hover:bg-[#3a7a46] whitespace-nowrap transition-colors"
+                    >
+                      Quick Resume
+                    </button>
+                  )}
                   {onOpenProfile && (
                     <button
                       type="button"
-                      tabIndex={expanded ? 0 : -1}
                       onClick={() => {
                         onExpandedChange(false);
                         onOpenProfile();
                       }}
-                      className="dnd-ink-btn dnd-pixel-label px-2.5 py-1 text-[7px] cursor-pointer"
+                      className="px-2.5 py-1 bg-[#38271b] border border-[#b99352] text-[#faeacc] font-mono text-[11px] cursor-pointer hover:bg-[#493424] whitespace-nowrap transition-colors"
                     >
                       Open Profile
                     </button>
@@ -374,12 +511,11 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
                   {onOpenBook && (
                     <button
                       type="button"
-                      tabIndex={expanded ? 0 : -1}
                       onClick={() => {
                         onExpandedChange(false);
                         onOpenBook();
                       }}
-                      className="dnd-parch-btn dnd-pixel-label px-2.5 py-1 text-[7px] cursor-pointer"
+                      className="px-2.5 py-1 bg-[#38271b] border border-[#b99352] text-[#faeacc] font-mono text-[11px] cursor-pointer hover:bg-[#493424] whitespace-nowrap transition-colors"
                     >
                       Open CV Book
                     </button>
@@ -388,79 +524,58 @@ export const SecretaryIsland: React.FC<SecretaryIslandProps> = ({
               </div>
             )}
 
-            {/* Starter Quick Prompts (available in both live AI and instant offline FAQ mode) */}
-            {!hasUserMessages && (
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    tabIndex={expanded ? 0 : -1}
-                    onClick={() => void sendMessage(prompt)}
-                    disabled={loading}
-                    className="dnd-parch-btn dnd-pixel-text px-2 py-1 text-[10px] font-bold cursor-pointer whitespace-nowrap disabled:opacity-60"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-            )}
-          </PixelScroll>
-        </div>
-      </div>
+            <div ref={scrollEndRef} />
+          </div>
 
-      {/* Bottom Handle Search Bar (sits at top-right when closed, rides to the bottom as the scroll unrolls!) */}
-      <form
-        onSubmit={handleSubmit}
-        className={`relative z-10 w-full cursor-text transition-[margin] duration-[520ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          expanded ? '-mt-3' : 'mt-0'
-        }`}
-        onClick={() => openIsland(true)}
-      >
-        <PixelScroll
-          variant="horizontal"
-          style={{ padding: '16px 26px' }}
-          innerClassName="flex items-center gap-2"
-        >
-          <Search className="w-4 h-4 text-[#7c1f1a] shrink-0" aria-hidden="true" />
-          <label htmlFor="secretary-island-input" className="sr-only">
-            Ask Stephen&apos;s secretary a question
-          </label>
-          <input
-            id="secretary-island-input"
-            ref={inputRef}
-            type="text"
-            value={input}
-            maxLength={1000}
-            autoComplete="off"
-            placeholder={
-              apiAvailable === false ? 'Ask FAQ (offline mode)...' : 'Ask about Stephen...'
-            }
-            onFocus={() => openIsland(false)}
-            onChange={(e) => {
-              setInput(e.target.value);
-              if (!expanded) openIsland(false);
-            }}
-            className="flex-1 min-w-0 bg-transparent text-[#241004] placeholder:text-[#7c4a21] dnd-pixel-text text-[14px] font-semibold focus:outline-none"
-          />
-          {apiAvailable === false && (
-            <span
-              className="inline-block w-2 h-2 rounded-full bg-[#b45309] border border-[#78350f] shrink-0"
-              title="Live AI offline — using instant local FAQ answers"
-              aria-label="Offline FAQ mode"
-            />
+          {/* Interactive Dialogue Choices (visible before first user question) */}
+          {!hasUserMessages && (
+            <div className="px-4 pb-3 flex flex-wrap gap-1.5">
+              {QUICK_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => void sendMessage(prompt)}
+                  disabled={loading}
+                  className="px-2.5 py-1.5 bg-[#2d2116] border border-[#a88242] text-[#fae9bd] font-mono text-[11px] hover:bg-[#23472d] hover:border-[#8be05a] hover:text-[#ffffff] cursor-pointer whitespace-nowrap transition-colors disabled:opacity-60"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
           )}
-          <button
-            type="submit"
-            disabled={loading}
-            aria-label={expanded && !input.trim() ? 'Send question' : 'Open secretary and ask'}
-            onClick={(e) => e.stopPropagation()}
-            className="dnd-ink-btn inline-flex items-center justify-center w-7 h-7 shrink-0 cursor-pointer disabled:opacity-50"
+
+          {/* Reply Composer */}
+          <form
+            onSubmit={handleSubmit}
+            className="flex items-center gap-2 px-3 py-2.5 border-t-2 border-[#6e5028]/80 bg-[#18100c]"
           >
-            <Send className="w-3.5 h-3.5" />
-          </button>
-        </PixelScroll>
-      </form>
+            <label htmlFor="fairy-dialogue-input" className="sr-only">
+              Write a message to the fairy guide
+            </label>
+            <input
+              id="fairy-dialogue-input"
+              ref={inputRef}
+              type="text"
+              value={input}
+              maxLength={1000}
+              autoComplete="off"
+              placeholder={
+                apiAvailable === false ? 'Ask a quick question...' : 'Say something to the fairy...'
+              }
+              onChange={(e) => setInput(e.target.value)}
+              className="flex-1 min-w-0 bg-transparent px-1.5 py-1 text-[13px] font-mono text-[#fdf4df] placeholder:text-[#baa079] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={loading || !input.trim()}
+              aria-label="Send message"
+              className="inline-flex items-center justify-center w-8 h-8 bg-[#2e733b] border-2 border-[#82d966] text-[#f5fde9] hover:bg-[#3a8c49] cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-default transition-colors"
+            >
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </form>
+        </div>
+      )}
     </aside>
   );
 };

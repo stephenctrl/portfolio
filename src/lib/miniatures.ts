@@ -97,8 +97,8 @@ export function getArchetypeForRepo(repo: ProjectRepo, index: number): PieceArch
   return cycle[index % cycle.length];
 }
 
-// Fine voxel size for crisp realistic tabletop miniature detail (roughly 14x14x24 voxel volume)
-const VOX = 0.068;
+// Fine voxel size for crisp realistic tabletop miniature detail scaled cleanly to the expanded map
+const VOX = 0.053;
 
 // Shared stepped pixel plinth stamped straight into every miniature's VoxelGrid!
 function stampVoxelPlinth(vg: VoxelGrid, rimTint: number): void {
@@ -533,23 +533,23 @@ export function createMiniaturePiece(
     toneMapped: false,
   });
   const nameplate = new THREE.Sprite(nameplateMat);
-  nameplate.position.set(0, topY + 0.34, 0);
-  nameplate.scale.set(1.26, 0.25, 1);
+  nameplate.position.set(0, topY + 0.29, 0);
+  nameplate.scale.set(1.22, 0.245, 1);
   nameplate.renderOrder = 14;
   group.add(nameplate);
 
   // Square pixelated selection frame (NO smooth circle!)
   const ringShape = new THREE.Shape();
-  ringShape.moveTo(-0.62, -0.62);
-  ringShape.lineTo(0.62, -0.62);
-  ringShape.lineTo(0.62, 0.62);
-  ringShape.lineTo(-0.62, 0.62);
+  ringShape.moveTo(-0.48, -0.48);
+  ringShape.lineTo(0.48, -0.48);
+  ringShape.lineTo(0.48, 0.48);
+  ringShape.lineTo(-0.48, 0.48);
   ringShape.closePath();
   const hole = new THREE.Path();
-  hole.moveTo(-0.53, -0.53);
-  hole.lineTo(-0.53, 0.53);
-  hole.lineTo(0.53, 0.53);
-  hole.lineTo(0.53, -0.53);
+  hole.moveTo(-0.4, -0.4);
+  hole.lineTo(-0.4, 0.4);
+  hole.lineTo(0.4, 0.4);
+  hole.lineTo(0.4, -0.4);
   hole.closePath();
   ringShape.holes.push(hole);
 
@@ -568,10 +568,10 @@ export function createMiniaturePiece(
   group.add(baseRing);
 
   const hitBox = new THREE.Mesh(
-    new THREE.BoxGeometry(1.18, Math.max(1.85, topY + 0.25), 1.18),
+    new THREE.BoxGeometry(0.94, Math.max(1.45, topY + 0.22), 0.94),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitBox.position.y = Math.max(0.92, topY * 0.5);
+  hitBox.position.y = Math.max(0.72, topY * 0.5);
   hitBox.layers.set(1);
   hitBox.userData = { type: 'piece', repoName: repo.name };
   group.add(hitBox);

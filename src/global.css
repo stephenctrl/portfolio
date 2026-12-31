@@ -301,11 +301,84 @@ a:focus-visible {
   animation: dndPaperSettle 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Lightweight compositor-only Tinker Bell float & RPG dialogue entrance */
+@keyframes dndFairyFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes dndFairyFloatPerk {
+  0%,
+  100% {
+    transform: translate3d(0, -3px, 0);
+  }
+  50% {
+    transform: translate3d(0, -9px, 0);
+  }
+}
+
+@keyframes dndFairyFloatFast {
+  0%,
+  100% {
+    transform: translate3d(-2px, -2px, 0);
+  }
+  25% {
+    transform: translate3d(2px, -7px, 0);
+  }
+  50% {
+    transform: translate3d(1px, -1px, 0);
+  }
+  75% {
+    transform: translate3d(-2px, -6px, 0);
+  }
+}
+
+@keyframes dndDialoguePop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.dnd-fairy-float {
+  animation: dndFairyFloat 3.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dnd-fairy-float-perk {
+  animation: dndFairyFloatPerk 1.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dnd-fairy-float-fast {
+  animation: dndFairyFloatFast 1.25s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dnd-dialogue-pop {
+  transform-origin: top right;
+  animation: dndDialoguePop 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dnd-backdrop-enter,
   .dnd-scroll-enter,
   .dnd-dice-pop,
-  .dnd-paper-settle {
+  .dnd-paper-settle,
+  .dnd-fairy-float,
+  .dnd-fairy-float-perk,
+  .dnd-fairy-float-fast,
+  .dnd-dialogue-pop {
     animation: none !important;
   }
   .dnd-badge-3d,

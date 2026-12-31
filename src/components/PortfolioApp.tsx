@@ -11,6 +11,7 @@ import {
   Dices,
   Download,
   ExternalLink,
+  FileText,
   Globe,
   Layers,
   Package,
@@ -48,8 +49,10 @@ import {
   type HeldPieceInfo,
   type HoverInfo,
 } from './DnDBoardCanvas';
+import { DesktopQuestDrawer } from './DesktopQuestDrawer';
 import { MobileQuestCarousel } from './MobileQuestCarousel';
 import { PixelScroll } from './PixelScroll';
+import { QuickReadModal } from './QuickReadModal';
 import { RepoHoverCard } from './RepoHoverCard';
 import { SecretaryIsland } from './SecretaryIsland';
 
@@ -111,6 +114,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
   const [diceOpen, setDiceOpen] = useState(false);
   const [secretaryOpen, setSecretaryOpen] = useState(false);
   const [mobileQuestsOpen, setMobileQuestsOpen] = useState(false);
+  const [desktopQuestsOpen, setDesktopQuestsOpen] = useState(false);
+  const [quickReadOpen, setQuickReadOpen] = useState(false);
   const [emailCopied, setEmailCopied] = useState(false);
   const [showHotspotGuide, setShowHotspotGuide] = useState<boolean>(() => {
     try {
@@ -123,8 +128,11 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
   const [rollHistory, setRollHistory] = useState<DiceRollResult[]>([]);
   const copyTimerRef = useRef<number | null>(null);
 
-  const otherModalOpen = Boolean(selectedRepo || sheetOpen || bookOpen || chestOpen || diceOpen);
-  const anyModalOpen = otherModalOpen || secretaryOpen;
+  const otherModalOpen = Boolean(
+    selectedRepo || sheetOpen || bookOpen || chestOpen || diceOpen || quickReadOpen
+  );
+  const chromeObscured = otherModalOpen || desktopQuestsOpen;
+  const anyModalOpen = chromeObscured || secretaryOpen;
 
   const contactEmail =
     PROFILE.contact.find((c) => c.label.toLowerCase() === 'email')?.value ??
@@ -286,6 +294,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     setDiceOpen(false);
     setSecretaryOpen(false);
     setMobileQuestsOpen(false);
+    setDesktopQuestsOpen(false);
+    setQuickReadOpen(false);
     if (returnToBoard) {
       setCameraPreset('board');
       boardRef.current?.moveCameraTo('board');
@@ -385,6 +395,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     setDiceOpen(false);
     setSecretaryOpen(false);
     setMobileQuestsOpen(false);
+    setDesktopQuestsOpen(false);
+    setQuickReadOpen(false);
     setHoverInfo(null);
     setHeldPiece(null);
     setCameraPreset('book');
@@ -399,6 +411,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     setDiceOpen(false);
     setSecretaryOpen(false);
     setMobileQuestsOpen(false);
+    setDesktopQuestsOpen(false);
+    setQuickReadOpen(false);
     setHoverInfo(null);
     setHeldPiece(null);
     setCameraPreset('sheet');
@@ -406,6 +420,35 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       boardRef.current?.moveCameraTo('sheet');
     }
     setSheetOpen(true);
+  }, []);
+
+  const handleOpenQuickRead = useCallback(() => {
+    boardRef.current?.closeQuestCard();
+    setSelectedRepo(null);
+    setSheetOpen(false);
+    setBookOpen(false);
+    setChestOpen(false);
+    setDiceOpen(false);
+    setSecretaryOpen(false);
+    setMobileQuestsOpen(false);
+    setDesktopQuestsOpen(false);
+    setHoverInfo(null);
+    setHeldPiece(null);
+    dndAudio.playParchment();
+    setQuickReadOpen(true);
+  }, []);
+
+  const handleToggleQuests = useCallback(() => {
+    const isDesktop = window.innerWidth >= 768;
+    setSecretaryOpen(false);
+    setQuickReadOpen(false);
+    if (isDesktop) {
+      setDesktopQuestsOpen((v) => !v);
+      setMobileQuestsOpen(false);
+    } else {
+      setMobileQuestsOpen((v) => !v);
+      setDesktopQuestsOpen(false);
+    }
   }, []);
 
   const handleSelectPreset = useCallback(
@@ -424,6 +467,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       setBookOpen(false);
       setDiceOpen(false);
       setMobileQuestsOpen(false);
+      setDesktopQuestsOpen(false);
+      setQuickReadOpen(false);
       setCameraPreset(preset);
       setPresetTrigger((n) => n + 1);
       if (preset !== 'chest') {
@@ -449,6 +494,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       setDiceOpen(false);
       setSecretaryOpen(false);
       setMobileQuestsOpen(false);
+      setDesktopQuestsOpen(false);
+      setQuickReadOpen(false);
       setHoverInfo(null);
       setHeldPiece(null);
       const idx = Math.max(
@@ -496,6 +543,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     setDiceOpen(false);
     setSecretaryOpen(false);
     setMobileQuestsOpen(false);
+    setDesktopQuestsOpen(false);
+    setQuickReadOpen(false);
     setHoverInfo(null);
     setHeldPiece(null);
     setCameraPreset('chest');
@@ -510,6 +559,8 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
     setChestOpen(false);
     setSecretaryOpen(false);
     setMobileQuestsOpen(false);
+    setDesktopQuestsOpen(false);
+    setQuickReadOpen(false);
     setHoverInfo(null);
     setHeldPiece(null);
     setCameraPreset('dice');
@@ -595,27 +646,27 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
         onContextLost={setContextLost}
       />
 
-      {/* Minimal Top-Left Guild Scroll Nameplate */}
+      {/* Minimal Top-Left Guild Scroll Nameplate (leaves clear room for pinned top-right Tinker Bell sprite on mobile!) */}
       <header
-        className={`pointer-events-none fixed top-5 left-5 sm:left-6 z-20 max-w-[calc(100vw-2.5rem)] transition-opacity duration-200 ${
-          otherModalOpen ? 'opacity-0' : 'opacity-100'
+        className={`pointer-events-none fixed top-3.5 left-2.5 sm:top-5 sm:left-6 z-20 max-w-[calc(100vw-6.5rem)] sm:max-w-[calc(100vw-11rem)] transition-opacity duration-200 ${
+          chromeObscured ? 'opacity-0' : 'opacity-100'
         }`}
       >
         <PixelScroll
           variant="horizontal"
-          style={{ padding: '24px 36px' }}
-          innerClassName="flex flex-col gap-1.5"
+          style={{ padding: 'clamp(19px, 4vw, 24px) clamp(31px, 6vw, 36px)' }}
+          innerClassName="flex flex-col gap-1 sm:gap-1.5"
         >
-          <h1 className="dnd-pixel-text text-2xl md:text-[26px] font-bold tracking-wide text-[#241004] whitespace-nowrap leading-none">
+          <h1 className="dnd-pixel-text text-[17px] sm:text-2xl md:text-[26px] font-bold tracking-wide text-[#241004] whitespace-nowrap leading-none">
             {PROFILE.name}
           </h1>
-          <p className="dnd-pixel-text text-[12px] sm:text-[13px] font-semibold tracking-[0.04em] uppercase text-[#5c280a] sm:whitespace-nowrap leading-snug">
+          <p className="dnd-pixel-text text-[9.5px] sm:text-[13px] font-semibold tracking-[0.03em] uppercase text-[#5c280a] sm:whitespace-nowrap leading-tight sm:leading-snug">
             {PROFILE.classLabel} · {projects.length} {projects.length === 1 ? 'QUEST' : 'QUESTS'}
           </p>
         </PixelScroll>
       </header>
 
-      {/* Top-Right Floating Secretary Search Bar Scroll Island */}
+      {/* Top-Right Semi-3D Tinker Bell Fairy Guide & Conversation Dialogue */}
       <SecretaryIsland
         expanded={secretaryOpen}
         onExpandedChange={(open) => {
@@ -627,15 +678,19 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
             setChestOpen(false);
             setDiceOpen(false);
             setMobileQuestsOpen(false);
+            setDesktopQuestsOpen(false);
+            setQuickReadOpen(false);
             setHoverInfo(null);
             setHeldPiece(null);
           }
           setSecretaryOpen(open);
         }}
+        hoveredProp={hoverInfo && !heldPiece && !anyModalOpen ? hoverInfo : null}
         obscured={otherModalOpen}
         projects={projects}
         onOpenProfile={() => handleOpenSheet(undefined, true)}
         onOpenBook={handleOpenBook}
+        onOpenResume={handleOpenQuickRead}
       />
 
       {/* WebGL Context Lost Parchment Notice with instant static CV fallback */}
@@ -745,7 +800,7 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
       {/* Collapsible Bottom Horizontal Scroll Banner Dock (with stacked Mobile Quests Carousel above it) */}
       <div
         className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center w-max max-w-[94vw] transition-opacity duration-200 ${
-          otherModalOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          chromeObscured ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
       >
         {mobileQuestsOpen && !anyModalOpen && (
@@ -809,6 +864,17 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
             >
               Dice
             </button>
+            <span className="text-[#8f6a37]" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                dismissHotspotGuide();
+                setSecretaryOpen(true);
+              }}
+              className="font-mono text-[10px] underline decoration-[#b99352]/70 underline-offset-2 hover:text-[#ffffff] cursor-pointer whitespace-nowrap"
+            >
+              Fairy
+            </button>
             <span className="hidden sm:inline text-[#8f6a37]" aria-hidden="true">·</span>
             <span className="hidden sm:inline font-mono text-[10px] text-[#e6d6ba] whitespace-nowrap">
               Miniatures
@@ -863,14 +929,33 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
 
             <button
               type="button"
-              onClick={() => setMobileQuestsOpen((v) => !v)}
-              className={`md:hidden dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                mobileQuestsOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
+              onClick={handleToggleQuests}
+              className={`dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                mobileQuestsOpen || desktopQuestsOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
               }`}
-              aria-expanded={mobileQuestsOpen}
+              aria-expanded={mobileQuestsOpen || desktopQuestsOpen}
             >
-              <Layers className={`w-3.5 h-3.5 ${mobileQuestsOpen ? 'text-[#f8da9c]' : 'text-[#8f4c1e]'}`} />
+              <Layers
+                className={`w-3.5 h-3.5 ${
+                  mobileQuestsOpen || desktopQuestsOpen ? 'text-[#f8da9c]' : 'text-[#8f4c1e]'
+                }`}
+              />
               <span>Quests</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenQuickRead}
+              className={`dnd-pixel-text inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                quickReadOpen ? 'dnd-tab-active' : 'dnd-tab-idle'
+              }`}
+              aria-expanded={quickReadOpen}
+              title="Open fast skimmer-friendly resume view"
+            >
+              <FileText
+                className={`w-3.5 h-3.5 ${quickReadOpen ? 'text-[#f8da9c]' : 'text-[#2b6b36]'}`}
+              />
+              <span>Resume</span>
             </button>
 
             <button
@@ -1180,6 +1265,30 @@ export const PortfolioApp: React.FC<PortfolioAppProps> = ({ initialProjects }) =
             </button>
           </div>
         </>
+      )}
+
+      {/* Desktop Quest Board Drawer (browse all 6 repos visually alongside the 3D tabletop) */}
+      {desktopQuestsOpen && !otherModalOpen && (
+        <DesktopQuestDrawer
+          projects={projects}
+          onInspectRepo={handleSelectFromCarousel}
+          onClose={() => setDesktopQuestsOpen(false)}
+        />
+      )}
+
+      {/* One-Click Skimmer-Friendly Quick Read Resume View */}
+      {quickReadOpen && (
+        <QuickReadModal
+          profile={PROFILE}
+          projects={projects}
+          certifications={CERTIFICATIONS}
+          contactEmail={contactEmail}
+          emailCopied={emailCopied}
+          onCopyEmail={handleCopyEmail}
+          onDownloadCv={handleDownloadCv}
+          onInspectProject={handleSelectFromCarousel}
+          onClose={() => setQuickReadOpen(false)}
+        />
       )}
     </div>
   );
